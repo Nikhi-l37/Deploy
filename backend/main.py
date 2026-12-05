@@ -16,7 +16,7 @@ import webhook
 from watchdog import watchdog_task
 
 # Import modular routers
-from routes import system, projects, logs, env_vars, gateway, ws_logs
+from routes import system, projects, logs, env_vars, gateway, ws_logs, ai
 
 # ---------- FASTAPI LIFESPAN LIFECYCLE ----------
 
@@ -102,6 +102,7 @@ app.include_router(logs.router)
 app.include_router(env_vars.router)
 app.include_router(gateway.router)
 app.include_router(ws_logs.router)
+app.include_router(ai.router)
 
 # ---------- SPA CATCH-ALL FALLBACK ----------
 # Must be LAST — catches SPA routes (e.g., /retention, /about) when user refreshes.
@@ -112,7 +113,7 @@ from fastapi.responses import RedirectResponse, JSONResponse
 import re as _re
 
 # Known API route prefixes — these should NEVER be caught by the SPA fallback
-_API_PREFIXES = ("service/", "webhook", "projects", "logs", "env-vars", "system", "api/", "docs", "openapi")
+_API_PREFIXES = ("service/", "webhook", "projects", "logs", "env-vars", "system", "api/", "ai/", "docs", "openapi")
 
 @app.api_route("/{path:path}", methods=["GET"], include_in_schema=False)
 async def spa_catch_all(path: str, request: Request):

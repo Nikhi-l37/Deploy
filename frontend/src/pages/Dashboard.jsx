@@ -15,9 +15,11 @@ import Header from '../components/dashboard/Header';
 import OverviewTab from '../components/dashboard/OverviewTab';
 import ProjectsTab from '../components/dashboard/ProjectsTab';
 import LogsTab from '../components/dashboard/LogsTab';
+import ApiTesterTab from '../components/dashboard/ApiTesterTab';
 import EnvironmentTab from '../components/dashboard/EnvironmentTab';
 import SettingsTab from '../components/dashboard/SettingsTab';
 import PlatformInfoTab from '../components/dashboard/PlatformInfoTab';
+import AiAssistantDrawer from '../components/dashboard/AiAssistantDrawer';
 import DeployModal from '../components/modals/DeployModal';
 import DeleteModal from '../components/modals/DeleteModal';
 import Toast from '../components/common/Toast';
@@ -61,6 +63,9 @@ export default function Dashboard({ session }) {
   const [copiedId, setCopiedId] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [resourceStats, setResourceStats] = useState(null);
+  const [aiStatus, setAiStatus] = useState({ enabled: false, model: null });
+  const [aiOpen, setAiOpen] = useState(false);
+  const [pendingAiPrompt, setPendingAiPrompt] = useState(null);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -163,6 +168,23 @@ export default function Dashboard({ session }) {
     }
   };
 
+  // Fetch AI Status
+  const fetchAiStatus = async () => {
+    try {
+      const res = await api.get('/ai/status');
+      if (res.data) {
+        setAiStatus(res.data);
+      }
+    } catch {
+      setAiStatus({ enabled: false, model: null });
+    }
+  };
+
+  const openAiAssistant = (prompt = null) => {
+    setPendingAiPrompt(prompt);
+    setAiOpen(true);
+  };
+
   // Keep ref in sync so polling interval doesn't use stale closure
   useEffect(() => {
     selectedProjectIdRef.current = selectedProjectId;
@@ -171,6 +193,7 @@ export default function Dashboard({ session }) {
   useEffect(() => {
     fetchProjects(true);
     fetchResources();
+    fetchAiStatus();
     const interval = setInterval(() => {
       fetchProjects(false);
     }, 3000);
@@ -242,6 +265,9 @@ export default function Dashboard({ session }) {
       setProjectName(proj.name || proj.github_url.split('/').pop().replace('.git', ''));
       setRootDir(proj.root_directory || '/');
       setStartCmd(proj.start_command || '');
+      if (proj.project_type === 'frontend' && activeTab === 'api-tester') {
+        setActiveTab('overview');
+      }
     }
   };
 
@@ -285,6 +311,14 @@ export default function Dashboard({ session }) {
     }
   };
 
+  const handleScanRepo = async (repoUrl, projectType) => {
+    const res = await api.post('/projects/scan-repo', {
+      github_url: repoUrl,
+      project_type: projectType
+    });
+    return res.data;
+  };
+
   const handleManualDeploy = async (projectId) => {
     try {
       await api.post('/webhook/manual', { project_id: projectId });
@@ -296,6 +330,12 @@ export default function Dashboard({ session }) {
     }
   };
 
+  const handleTestEndpoint = async (projectId, payload) => {
+    const res = await api.post(`/projects/${projectId}/test-endpoint`, payload);
+    fetchProjects();
+    return res.data;
+  };
+
   const handleRestart = async (projectId) => {
     try {
       showToast("Restarting container...", "info");
@@ -305,6 +345,18 @@ export default function Dashboard({ session }) {
     } catch (err) {
       console.error(err);
       showToast("Failed to restart: " + (err.response?.data?.detail || err.message), "error");
+    }
+  };
+
+  const handleRollback = async (projectId) => {
+    try {
+      showToast("Rolling back to previous working version...", "info");
+      await api.post(`/projects/${projectId}/rollback`);
+      showToast("Rolled back to previous version!", "success");
+      fetchProjects();
+    } catch (err) {
+      console.error(err);
+      showToast("Rollback failed: " + (err.response?.data?.detail || err.message), "error");
     }
   };
 
@@ -419,10 +471,11 @@ export default function Dashboard({ session }) {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           selectedProject={selectedProject}
-          getStatusBadge={getStatusBadge}
           getProjectDisplayName={getProjectDisplayName}
           setDeployStep={setDeployStep}
           setShowModal={setShowModal}
+          onOpenAi={() => openAiAssistant(null)}
+          aiEnabled={aiStatus.enabled}
         />
 
         {/* TAB VIEWS */}
@@ -434,9 +487,10 @@ export default function Dashboard({ session }) {
               getAppUrl={getAppUrl}
               getStatusBadge={getStatusBadge}
               handleRestart={handleRestart}
+              handleRollback={handleRollback}
               handleManualDeploy={handleManualDeploy}
-              handleCopyDeploymentId={handleCopyDeploymentId}
-              copiedId={copiedId}
+              onDiagnoseWithAi={openAiAssistant}
+              aiEnabled={aiStatus.enabled}
               user={user}
               resourceStats={resourceStats}
             />
@@ -466,6 +520,16 @@ export default function Dashboard({ session }) {
               logsContainerRef={logsContainerRef}
               handleLogsScroll={handleLogsScroll}
               getLogColor={getLogColor}
+              onDiagnoseWithAi={openAiAssistant}
+              aiEnabled={aiStatus.enabled}
+            />
+          )}
+
+          {activeTab === 'api-tester' && selectedProject && (
+            <ApiTesterTab
+              key={selectedProject.id}
+              selectedProject={selectedProject}
+              onTestEndpoint={handleTestEndpoint}
             />
           )}
 
@@ -514,6 +578,7 @@ export default function Dashboard({ session }) {
         newEnvVars={newEnvVars}
         setNewEnvVars={setNewEnvVars}
         handleCreateProject={handleCreateProject}
+        onScanRepo={handleScanRepo}
         isSubmitting={isSubmitting}
         projects={projects}
       />
@@ -526,6 +591,17 @@ export default function Dashboard({ session }) {
         isDeleting={isDeleting}
         handleDeleteProject={handleDeleteProject}
         getProjectDisplayName={getProjectDisplayName}
+      />
+
+      <AiAssistantDrawer
+        isOpen={aiOpen}
+        onClose={() => { setAiOpen(false); setPendingAiPrompt(null); }}
+        selectedProject={selectedProject}
+        projects={projects}
+        api={api}
+        aiStatus={aiStatus}
+        initialPrompt={pendingAiPrompt}
+        onConsumedInitialPrompt={() => setPendingAiPrompt(null)}
       />
 
       <Toast toast={toast} setToast={setToast} />

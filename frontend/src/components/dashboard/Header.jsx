@@ -1,14 +1,15 @@
 import React from 'react';
-import { Plus, RefreshCw } from 'lucide-react';
+import { Plus, Sparkles } from 'lucide-react';
 
 export default function Header({
   activeTab,
   setActiveTab,
   selectedProject,
-  getStatusBadge,
   getProjectDisplayName,
   setDeployStep,
-  setShowModal
+  setShowModal,
+  onOpenAi,
+  aiEnabled
 }) {
   return (
     <header className="sticky top-0 z-20 bg-[#0d1117] border-b border-[#30363d] px-6 sm:px-8 py-3.5 flex items-center justify-between gap-4">
@@ -36,6 +37,15 @@ export default function Header({
       </div>
 
       <div className="flex items-center gap-2.5 shrink-0">
+        {aiEnabled && (
+          <button
+            type="button"
+            onClick={() => onOpenAi?.()}
+            className="btn btn-outline text-xs sm:text-sm font-semibold px-3.5 py-1.5 flex items-center gap-1.5 border-[#8957e5]/50 text-[#bc8cff] hover:text-[#f0f6fc] hover:border-[#bc8cff]"
+          >
+            <Sparkles className="w-4 h-4" /> Ask AI
+          </button>
+        )}
         <button 
           onClick={() => { setDeployStep(1); setShowModal(true); }} 
           className="btn btn-primary text-xs sm:text-sm font-semibold px-3.5 py-1.5 flex items-center gap-1.5 shadow-sm"

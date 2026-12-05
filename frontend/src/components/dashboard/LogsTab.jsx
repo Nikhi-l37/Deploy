@@ -1,5 +1,5 @@
 import React from 'react';
-import { Terminal, Copy, Check } from 'lucide-react';
+import { Terminal, Copy, Check, Sparkles } from 'lucide-react';
 
 export default function LogsTab({
   selectedProject,
@@ -9,7 +9,9 @@ export default function LogsTab({
   copiedLogs,
   logsContainerRef,
   handleLogsScroll,
-  getLogColor
+  getLogColor,
+  onDiagnoseWithAi,
+  aiEnabled
 }) {
   if (!selectedProject) return null;
 
@@ -60,6 +62,17 @@ export default function LogsTab({
           </div>
 
           <div className="flex items-center gap-2">
+            {aiEnabled && (
+              <button
+                type="button"
+                onClick={() => onDiagnoseWithAi?.('Explain the latest build/runtime logs and tell me if there are any issues or fixes needed.')}
+                className="px-2.5 py-1 text-xs font-semibold text-[#bc8cff] hover:text-[#f0f6fc] rounded bg-[#8957e5]/15 hover:bg-[#8957e5]/30 border border-[#8957e5]/40 transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                title="Analyze these logs with Deployat AI"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Diagnose with AI</span>
+              </button>
+            )}
             {displayedLogs.length > 0 && (
               <button
                 onClick={handleCopyLogs}

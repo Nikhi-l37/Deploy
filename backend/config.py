@@ -51,6 +51,13 @@ import platform
 NGINX_CONF_PATH = os.getenv("NGINX_CONF_PATH", "/etc/nginx/conf.d/deploy.conf" if platform.system() == "Linux" else os.path.join(os.path.dirname(os.path.abspath(__file__)), "nginx", "deploy.conf"))
 DOMAIN_NAME = os.getenv("DOMAIN_NAME", "deploy.local")
 
+# ---------- AI Assistant (Google Gemini) ----------
+# Optional — if GEMINI_API_KEY is missing, the assistant reports itself as disabled.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+AI_RATE_PER_MINUTE = int(os.getenv("AI_RATE_PER_MINUTE", 8))   # per user
+AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT", 100))         # per user, protects free-tier quota
+
 # ---------- Startup Validation ----------
 _required = {
     "SUPABASE_URL": SUPABASE_URL,

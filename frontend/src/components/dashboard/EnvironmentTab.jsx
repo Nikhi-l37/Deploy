@@ -32,13 +32,13 @@ export default function EnvironmentTab({
   handleSaveEnvVars,
   isSavingEnv
 }) {
-  if (!selectedProject) return null;
-
   const [visibleVars, setVisibleVars] = useState({});
   const [isDragOver, setIsDragOver] = useState(false);
   const [showPasteBox, setShowPasteBox] = useState(false);
   const [pasteContent, setPasteContent] = useState('');
   const fileInputRef = useRef(null);
+
+  if (!selectedProject) return null;
 
   const toggleVisibility = (idx) => {
     setVisibleVars(prev => ({ ...prev, [idx]: !prev[idx] }));

@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { 
-  Globe, GitBranch, RotateCcw, RefreshCw, Copy, Check, Cpu, Clock
+  Globe, GitBranch, RotateCcw, RefreshCw, Copy, Check, Cpu, Clock, ShieldAlert, History, AlertTriangle, Sparkles
 } from 'lucide-react';
 import GithubIcon from '../common/GithubIcon';
-import { BACKEND_URL } from '../../utils/constants';
 
 export default function OverviewTab({
   selectedProject,
@@ -11,9 +10,10 @@ export default function OverviewTab({
   getAppUrl,
   getStatusBadge,
   handleRestart,
+  handleRollback,
   handleManualDeploy,
-  handleCopyDeploymentId,
-  copiedId,
+  onDiagnoseWithAi,
+  aiEnabled,
   user,
   resourceStats
 }) {
@@ -144,6 +144,17 @@ export default function OverviewTab({
               </button>
             )}
 
+            {selectedProject.has_previous_version && !isBuilding && (
+              <button
+                onClick={() => handleRollback(selectedProject.id)}
+                className="btn btn-outline text-xs font-semibold px-3.5 py-2 flex items-center gap-1.5 shadow-sm border-[#d29922]/40 text-[#d29922] hover:text-[#f0f6fc]"
+                title="Roll back to previous working image (~2s)"
+              >
+                <History className="w-3.5 h-3.5" />
+                Rollback
+              </button>
+            )}
+
             <button
               onClick={() => handleManualDeploy(selectedProject.id)}
               disabled={isBuilding}
@@ -179,7 +190,83 @@ export default function OverviewTab({
         </div>
       </div>
 
-      {/* 2. DEPLOYMENT METADATA CARD (Clean 4-Column Summary) */}
+      {/* 1.5 ROLLBACK / KEPT PREVIOUS VERSION / FAILED BANNER */}
+      {(selectedProject.status === 'FAILED' || selectedProject.last_deploy_status === 'ROLLED_BACK' || selectedProject.last_deploy_status === 'FAILED_KEPT_PREVIOUS') && (
+        <div className="bg-[#d29922]/10 border border-[#d29922]/40 rounded-xl p-4 flex flex-wrap items-start justify-between gap-3 shadow-sm">
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            <AlertTriangle className="w-5 h-5 text-[#d29922] shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1 min-w-0">
+              <div className="text-xs font-bold text-[#d29922]">
+                {selectedProject.last_deploy_status === 'FAILED_KEPT_PREVIOUS'
+                  ? 'Latest deploy failed to build — your previous working version stayed live!'
+                  : selectedProject.last_deploy_status === 'ROLLED_BACK'
+                  ? 'Latest deploy crashed on startup — automatically rolled back to your previous working version!'
+                  : 'Latest deployment failed.'}
+              </div>
+              {selectedProject.last_deploy_error && (
+                <p className="text-[11px] font-mono text-[#c9d1d9] bg-[#0d1117] border border-[#30363d] rounded px-2.5 py-1.5 truncate">
+                  {selectedProject.last_deploy_error}
+                </p>
+              )}
+            </div>
+          </div>
+          {aiEnabled && (
+            <button
+              type="button"
+              onClick={() => onDiagnoseWithAi?.('Why did this deploy fail and how do I fix it?')}
+              className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#8957e5]/20 hover:bg-[#8957e5]/35 text-[#bc8cff] hover:text-[#f0f6fc] border border-[#8957e5]/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Diagnose with AI
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 2. SECURITY WARNINGS BANNER (from Repo Secret Scanner) */}
+      {Array.isArray(selectedProject.security_warnings) && selectedProject.security_warnings.length > 0 && (
+        <div className="bg-[#da3633]/10 border border-[#da3633]/40 rounded-xl p-5 space-y-3 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3 flex-1 min-w-0">
+              <ShieldAlert className="w-5 h-5 text-[#f85149] shrink-0 mt-0.5" />
+              <div className="space-y-1 flex-1">
+                <h3 className="text-sm font-bold text-[#f85149]">
+                  Security Alert: {selectedProject.security_warnings.length} exposed secret / .env warning(s) found in repo
+                </h3>
+                <p className="text-xs text-[#c9d1d9] leading-relaxed">
+                  Public GitHub repositories expose committed <code className="bg-[#0d1117] px-1 py-0.5 rounded text-[#bc8cff]">.env</code> files and API keys to anyone. Remove them from GitHub, rotate those keys, and move them to the <strong>Environment Variables</strong> tab.
+                </p>
+              </div>
+            </div>
+            {aiEnabled && (
+              <button
+                type="button"
+                onClick={() => onDiagnoseWithAi?.('How do I remove the exposed .env file or API keys from GitHub and move them to Deployat Environment Variables?')}
+                className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#8957e5]/20 hover:bg-[#8957e5]/35 text-[#bc8cff] hover:text-[#f0f6fc] border border-[#8957e5]/40 inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Fix with AI
+              </button>
+            )}
+          </div>
+          <div className="max-h-40 overflow-y-auto space-y-1.5">
+            {selectedProject.security_warnings.map((w, idx) => (
+              <div key={idx} className="bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-xs font-mono flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <span className={`inline-block uppercase text-[10px] font-bold px-1.5 py-0.5 rounded mr-2 ${
+                    w.severity === 'critical' ? 'bg-[#da3633]/25 text-[#f85149]' : 'bg-[#d29922]/25 text-[#d29922]'
+                  }`}>
+                    {w.severity || 'warning'}
+                  </span>
+                  <span className="text-[#f0f6fc] break-all">{w.file}:{w.line}</span>
+                  <div className="text-[#8b949e] text-[11px] font-sans mt-0.5">{w.message}</div>
+                </div>
+                {w.preview && <span className="text-[#bc8cff] shrink-0">{w.preview}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 3. DEPLOYMENT METADATA CARD (Clean 4-Column Summary) */}
       <div className="bg-[#161b22] border border-[#30363d] rounded-xl p-5 sm:p-6 shadow-sm">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           

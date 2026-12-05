@@ -5,11 +5,15 @@ restarting containers, and full project deletion with resource cleanup.
 """
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel
-from typing import Optional
+from typing import Dict, Literal, Optional
 import docker
+import httpx
+import json
 import time
 import os
+import re
 import shutil
+import subprocess
 import tempfile
 import stat
 import asyncio
@@ -17,15 +21,95 @@ import redis
 import config
 from database import supabase
 from auth import get_current_user, get_user_id_from_supabase
+from secret_scanner import scan_repo
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 redis_client = redis.Redis.from_url(config.REDIS_URL, decode_responses=True)
 docker_client = docker.from_env()
 
+_GITHUB_URL_RE = re.compile(r"^https?://(www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
+
+
+class RepoScanRequest(BaseModel):
+    github_url: str
+    project_type: Optional[str] = "backend"
+
+
 class ProjectSettingsUpdate(BaseModel):
     name: Optional[str] = None
     root_directory: Optional[str] = None
     start_command: Optional[str] = None
+
+
+class EndpointTestRequest(BaseModel):
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] = "GET"
+    path: str = "/"
+    headers: Dict[str, str] = {}
+    body: Optional[str] = None
+
+
+def _force_remove_readonly(func, path, excinfo):
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
+
+
+def _scan_github_repo_sync(github_url: str, project_type: str | None) -> dict:
+    """Shallow-clones a public GitHub repo into a temp directory, scans for secrets, and cleans up."""
+    tmp_dir = tempfile.mkdtemp(prefix="deployly_scan_")
+    try:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        res = subprocess.run(
+            ["git", "clone", "--depth", "1", "--", github_url, tmp_dir],
+            capture_output=True,
+            text=True,
+            timeout=45,
+            env=env,
+        )
+        if res.returncode != 0:
+            err = (res.stderr or "").strip()
+            if "not found" in err.lower() or "could not read username" in err.lower() or "repository" in err.lower():
+                raise HTTPException(
+                    status_code=400,
+                    detail="Could not access repository. Make sure it exists and is public.",
+                )
+            raise HTTPException(status_code=400, detail=f"Failed to clone repository for scan: {err[:200]}")
+
+        return scan_repo(tmp_dir, project_type=project_type)
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=504, detail="Repository scan timed out (repository may be too large).")
+    finally:
+        if os.path.exists(tmp_dir):
+            shutil.rmtree(tmp_dir, onerror=_force_remove_readonly)
+
+
+@router.post("/scan-repo")
+async def scan_repository_secrets(payload: RepoScanRequest, request: Request):
+    """Pre-deploy check: scans a public GitHub repo for .env files and hardcoded secrets."""
+    user = await get_current_user(request)
+    user_id = await get_user_id_from_supabase(user)
+
+    raw_url = (payload.github_url or "").strip()
+    match = _GITHUB_URL_RE.match(raw_url)
+    if not match:
+        raise HTTPException(status_code=400, detail="Please provide a valid public GitHub repository URL.")
+
+    # Normalize to clean https URL
+    clean_url = f"https://github.com/{match.group(2)}/{match.group(3)}"
+
+    # Per-user Redis rate limit (15 scans / min)
+    rate_key = f"scan_rate:{user_id}:{int(time.time() // 60)}"
+    try:
+        count = redis_client.incr(rate_key)
+        redis_client.expire(rate_key, 70)
+        if count > 15:
+            raise HTTPException(status_code=429, detail="Too many repo scans. Please wait a minute and try again.")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+    result = await asyncio.to_thread(_scan_github_repo_sync, clean_url, payload.project_type)
+    return {"status": "success", **result}
 
 @router.get("")
 async def get_projects(request: Request):
@@ -108,6 +192,174 @@ async def restart_project(project_id: str, request: Request):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
+def _rollback_project_sync(project: dict) -> dict:
+    """Restores the :previous backup Docker image to :latest and starts it."""
+    import builder
+    import nginx_config
+
+    project_id = project["id"]
+    safe_name = f"deploy-{project_id[:8]}"
+    latest_image = f"{safe_name}:latest"
+    previous_image = f"{safe_name}:previous"
+
+    try:
+        prev_img = docker_client.images.get(previous_image)
+    except docker.errors.ImageNotFound:
+        raise HTTPException(status_code=404, detail="No previous working version available to roll back to.")
+
+    current_img_id = None
+    try:
+        current_img_id = docker_client.images.get(latest_image).id
+    except Exception:
+        pass
+
+    prev_img_id = prev_img.id
+    prev_img.tag(safe_name, "latest")
+    try:
+        docker_client.images.remove(previous_image)
+    except Exception:
+        pass
+    if current_img_id and current_img_id != prev_img_id:
+        try:
+            docker_client.images.remove(current_img_id, force=True)
+        except Exception:
+            pass
+
+    port = project.get("port")
+    if port:
+        port_check = supabase.table("port_registry").select("project_id").eq("port", port).execute()
+        if not port_check.data or port_check.data[0].get("project_id") != project_id:
+            port = builder.get_free_port(project_id)
+    else:
+        port = builder.get_free_port(project_id)
+
+    container = builder.start_container_from_image(project=project, image_name=latest_image, port=port)
+    time.sleep(2)
+    container.reload()
+
+    if container.status != "running":
+        supabase.table("projects").update({"status": "FAILED", "has_previous_version": False}).eq("id", project_id).execute()
+        raise HTTPException(status_code=500, detail="Previous version failed to start.")
+
+    supabase.table("projects").update({
+        "status": "RUNNING",
+        "container_id": container.id,
+        "port": port,
+        "has_previous_version": False,
+        "last_deploy_status": "ROLLED_BACK",
+    }).eq("id", project_id).execute()
+    redis_client.set(f"last_active:{project_id}", time.time())
+    builder.push_log(project_id, "🔄 Manually rolled back to previous working version.")
+
+    try:
+        nginx_config.generate_nginx_config()
+    except Exception:
+        pass
+
+    return {"status": "success", "message": "Rolled back to previous working version!"}
+
+
+@router.post("/{project_id}/rollback")
+async def rollback_project(project_id: str, request: Request):
+    """Instantly roll back a project to its previous working Docker image."""
+    user = await get_current_user(request)
+    user_id = await get_user_id_from_supabase(user)
+
+    res = supabase.table("projects").select("*").eq("id", project_id).execute()
+    if not res.data or res.data[0].get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    return await asyncio.to_thread(_rollback_project_sync, res.data[0])
+
+
+@router.post("/{project_id}/test-endpoint")
+async def test_project_endpoint(project_id: str, payload: EndpointTestRequest, request: Request):
+    """Built-in Backend API Tester: proxies a test request directly to the user's container."""
+    user = await get_current_user(request)
+    user_id = await get_user_id_from_supabase(user)
+
+    res = supabase.table("projects").select("*").eq("id", project_id).execute()
+    if not res.data or res.data[0].get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    project = res.data[0]
+    status = project.get("status")
+    port = project.get("port")
+
+    if not port or status not in ("RUNNING", "SLEEPING"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"App is currently {status or 'not running'}. It must be RUNNING or SLEEPING to test endpoints.",
+        )
+
+    woke_from_sleep = False
+    if status == "SLEEPING":
+        from routes.gateway import gateway
+        await gateway(project_id)
+        woke_from_sleep = True
+        await asyncio.sleep(0.5)
+
+    clean_path = (payload.path or "/").strip().lstrip("/")
+    path_only = clean_path.split("?", 1)[0]
+    if "://" in path_only or clean_path.startswith("@"):
+        raise HTTPException(status_code=400, detail="Invalid endpoint path.")
+
+    target_url = f"http://127.0.0.1:{port}/{clean_path}"
+
+    req_headers = {
+        k: v for k, v in (payload.headers or {}).items()
+        if k.strip() and k.lower() not in {"host", "content-length"}
+    }
+    raw_body = payload.body
+    if raw_body is not None and raw_body != "" and "content-type" not in {k.lower() for k in req_headers}:
+        req_headers["Content-Type"] = "application/json"
+
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.request(
+                method=payload.method,
+                url=target_url,
+                headers=req_headers,
+                content=raw_body.encode("utf-8") if raw_body is not None and payload.method not in ("GET", "HEAD") else None,
+                follow_redirects=False,
+            )
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Request timed out after 15s waiting for your backend.")
+    except httpx.ConnectError:
+        raise HTTPException(status_code=502, detail="Could not connect to container port. Make sure your app listens on 0.0.0.0 and PORT.")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Request failed: {str(e)}")
+
+    elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+    try:
+        redis_client.set(f"last_active:{project_id}", time.time())
+    except Exception:
+        pass
+
+    text_body = resp.text[:100000]
+    formatted_body = text_body
+    is_json = False
+    try:
+        parsed = json.loads(text_body)
+        formatted_body = json.dumps(parsed, indent=2)
+        is_json = True
+    except Exception:
+        pass
+
+    return {
+        "status": "success",
+        "status_code": resp.status_code,
+        "reason": resp.reason_phrase,
+        "elapsed_ms": elapsed_ms,
+        "woke_from_sleep": woke_from_sleep,
+        "headers": dict(resp.headers),
+        "body": formatted_body,
+        "is_json": is_json,
+    }
+
+
 @router.delete("/{project_id}")
 async def delete_project(project_id: str, request: Request):
     """Delete a project: verify ownership, stop & remove container, free port, clean up DB."""
@@ -149,17 +401,14 @@ async def delete_project(project_id: str, request: Request):
         # 4. Clean up cloned repo on disk
         repo_path = os.path.join(tempfile.gettempdir(), "deployly", f"deploy-{project_id[:8]}")
         if os.path.exists(repo_path):
-            def force_remove_readonly(func, path, excinfo):
-                os.chmod(path, stat.S_IWRITE)
-                func(path)
-            shutil.rmtree(repo_path, onerror=force_remove_readonly)
+            shutil.rmtree(repo_path, onerror=_force_remove_readonly)
             
-        # 5. Remove Docker image
-        try:
-            client = docker_client
-            client.images.remove(f"deploy-{project_id[:8]}", force=True)
-        except Exception:
-            pass
+        # 5. Remove Docker images (latest, previous backup, candidate)
+        for tag in ("latest", "previous", "candidate"):
+            try:
+                docker_client.images.remove(f"deploy-{project_id[:8]}:{tag}", force=True)
+            except Exception:
+                pass
             
         # 6. Delete project record
         supabase.table("projects").delete().eq("id", project_id).execute()

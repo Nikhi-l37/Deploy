@@ -60,7 +60,7 @@ export default function PlatformInfoTab() {
             { label: 'RAM per Container', value: '512 MB', icon: <HardDrive className="w-4 h-4" /> },
             { label: 'Max Projects', value: '5 Apps', icon: <Layers className="w-4 h-4" /> },
             { label: 'Auto-Sleep', value: '5 minutes', icon: <Clock className="w-4 h-4" /> },
-            { label: 'Build Timeout', value: '10 minutes', icon: <Zap className="w-4 h-4" /> },
+            { label: 'Build Timeout', value: '20 minutes', icon: <Zap className="w-4 h-4" /> },
           ].map((item, i) => (
             <div key={i} className="bg-[#0d1117] rounded-lg p-4 border border-[#21262d]">
               <div className="flex items-center gap-2 text-[#8b949e] text-xs mb-2">

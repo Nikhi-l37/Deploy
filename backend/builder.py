@@ -16,6 +16,8 @@ import config
 from database import supabase
 from detectors import detect_language, detect_framework
 from dockerfile_gen import generate_dockerfile
+from secret_scanner import scan_repo
+from route_scanner import scan_routes
 
 shutdown_event = threading.Event()
 
@@ -66,6 +68,14 @@ def update_status(project_id: str, status: str, extra_data: dict = None):
         payload.update(extra_data)
     supabase.table("projects").update(payload).eq("id", project_id).execute()
     push_log(project_id, f"==> Status updated to {status}")
+
+
+def _safe_project_update(project_id: str, payload: dict):
+    """Updates optional project metadata columns safely without breaking builds if schema lags."""
+    try:
+        supabase.table("projects").update(payload).eq("id", project_id).execute()
+    except Exception as e:
+        print(f"[Builder] Optional project update warning ({list(payload.keys())}): {e}")
 
 def get_free_port(project_id: str) -> int:
     """Finds a free port and assigns it to the project, using a Redis lock to prevent race conditions."""
@@ -261,8 +271,111 @@ exec nginx -g "daemon off;"
 # DEPLOY PIPELINE — The main build & run orchestrator
 # =============================================================================
 
+def _detect_container_port(env_vars: dict, image_name: str, dockerfile_path: str = None, push_log_fn=None) -> str:
+    """Determines internal container port: user PORT env var > Dockerfile EXPOSE > image ExposedPorts > 8080."""
+    user_set_port = "PORT" in env_vars
+    if not user_set_port:
+        env_vars["PORT"] = "8080"
+
+    container_port = env_vars["PORT"]
+
+    # 1. Check Dockerfile EXPOSE when building from source
+    if dockerfile_path and os.path.exists(dockerfile_path):
+        try:
+            with open(dockerfile_path) as df:
+                for line in df:
+                    line = line.strip()
+                    if line.upper().startswith("EXPOSE"):
+                        parts = line.split()
+                        exposed = parts[1].split("/")[0] if len(parts) > 1 else None
+                        if exposed and exposed.isdigit():
+                            if not user_set_port:
+                                container_port = exposed
+                                env_vars["PORT"] = exposed
+                                if push_log_fn:
+                                    push_log_fn(f"Detected EXPOSE {container_port} from Dockerfile")
+                            else:
+                                if push_log_fn:
+                                    push_log_fn(f"Dockerfile EXPOSE {exposed} ignored (user PORT={container_port} takes priority)")
+                            return container_port
+        except Exception:
+            pass
+
+    # 2. Fallback: inspect image metadata ExposedPorts (for rollbacks / wakes without Dockerfile on disk)
+    if not user_set_port:
+        try:
+            img = docker_client.images.get(image_name)
+            exposed_ports = (img.attrs.get("Config") or {}).get("ExposedPorts") or {}
+            for key in exposed_ports:
+                p_str = str(key).split("/")[0]
+                if p_str.isdigit():
+                    container_port = p_str
+                    env_vars["PORT"] = p_str
+                    return container_port
+        except Exception:
+            pass
+
+    return container_port
+
+
+def start_container_from_image(project: dict, image_name: str, port: int, env_vars: dict = None, dockerfile_path: str = None, push_log_fn=None):
+    """Stops any existing container for project and starts a new one from image_name."""
+    project_id = project["id"]
+    safe_name = f"deploy-{project_id[:8]}"
+    if env_vars is None:
+        env_vars = decrypt_env_vars(project_id)
+
+    # Stop & remove existing container if present
+    try:
+        old_container = docker_client.containers.get(safe_name)
+        if push_log_fn:
+            push_log_fn("Stopping old version...")
+        old_container.stop(timeout=2)
+        old_container.remove(force=True)
+    except docker.errors.NotFound:
+        pass
+    except Exception:
+        pass
+
+    container_port = _detect_container_port(env_vars, image_name, dockerfile_path=dockerfile_path, push_log_fn=push_log_fn)
+
+    try:
+        docker_client.networks.get(config.DOCKER_NETWORK)
+    except docker.errors.NotFound:
+        docker_client.networks.create(config.DOCKER_NETWORK, driver="bridge")
+        if push_log_fn:
+            push_log_fn(f"Created Docker network: {config.DOCKER_NETWORK}")
+
+    run_kwargs = {
+        "image": image_name,
+        "detach": True,
+        "ports": {f"{container_port}/tcp": port},
+        "environment": env_vars,
+        "mem_limit": config.CONTAINER_MEM_LIMIT_FRONTEND if project.get("project_type") == "frontend" else config.CONTAINER_MEM_LIMIT_BACKEND,
+        "cpu_period": config.CONTAINER_CPU_PERIOD,
+        "cpu_quota": config.CONTAINER_CPU_QUOTA,
+        "name": safe_name,
+        "network": config.DOCKER_NETWORK,
+        "restart_policy": {"Name": "unless-stopped"},
+    }
+
+    start_cmd = project.get("start_command")
+    if start_cmd and start_cmd.strip() and project.get("project_type") != "frontend":
+        run_kwargs["command"] = ["sh", "-c", start_cmd.strip()]
+
+    return docker_client.containers.run(**run_kwargs)
+
+
+def _image_exists(image_tag: str) -> bool:
+    try:
+        docker_client.images.get(image_tag)
+        return True
+    except docker.errors.ImageNotFound:
+        return False
+
+
 def run_pipeline(project_id: str):
-    """Runs the full deployment pipeline for a single project."""
+    """Runs the full deployment pipeline for a single project with auto-rollback protection."""
     import tempfile
     
     # 1. Fetch project info
@@ -274,6 +387,21 @@ def run_pipeline(project_id: str):
     
     # Generate a clean project name for docker
     safe_name = f"deploy-{project_id[:8]}"
+    latest_image = f"{safe_name}:latest"
+    previous_image = f"{safe_name}:previous"
+    candidate_image = f"{safe_name}:candidate"
+
+    # Track whether a working version existed before this deploy starts
+    had_existing_image = _image_exists(latest_image)
+    old_running_container = False
+    try:
+        existing_c = docker_client.containers.get(safe_name)
+        old_running_container = existing_c.status == "running"
+    except Exception:
+        pass
+    switched_to_new_container = False
+    new_image_id = None
+    prev_image_id = None
     
     # Use cross-platform temp directory
     deploy_dir = os.path.join(tempfile.gettempdir(), "deployly")
@@ -293,15 +421,42 @@ def run_pipeline(project_id: str):
             
         push_log(project_id, "Cloning repository...")
         branch = project.get("branch") or "main"
-        result = subprocess.run(["git", "clone", "--depth", "1", "-b", branch, github_url, repo_path], capture_output=True, text=True, timeout=300)
+        git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        result = subprocess.run(["git", "clone", "--depth", "1", "-b", branch, "--", github_url, repo_path], capture_output=True, text=True, timeout=300, env=git_env)
         if result.returncode != 0:
             # Retry without -b flag in case the branch doesn't exist (use default branch)
-            result = subprocess.run(["git", "clone", "--depth", "1", github_url, repo_path], capture_output=True, text=True, timeout=300)
+            result = subprocess.run(["git", "clone", "--depth", "1", "--", github_url, repo_path], capture_output=True, text=True, timeout=300, env=git_env)
         if result.returncode != 0:
             raise Exception(f"Git clone failed: {result.stderr}")
         
         if not os.path.exists(repo_path):
             raise Exception("Failed to clone repository. Is it private or invalid?")
+
+        # 2.2 Secret & .env scan across entire cloned repo (masked findings only)
+        project_type = project.get("project_type")
+        try:
+            scan_res = scan_repo(repo_path, project_type=project_type)
+            warnings_to_save = scan_res["findings"][:25]
+            _safe_project_update(project_id, {"security_warnings": warnings_to_save})
+            if scan_res["has_issues"]:
+                push_log(
+                    project_id,
+                    f"[SECURITY] ⚠️ Found {len(scan_res['findings'])} potential secret/.env issue(s) in repository:",
+                )
+                for item in scan_res["findings"][:10]:
+                    preview_part = f" ({item['preview']})" if item.get("preview") else ""
+                    push_log(
+                        project_id,
+                        f"[SECURITY]   - [{item['severity'].upper()}] {item['file']}:{item['line']} — {item['message']}{preview_part}",
+                    )
+                push_log(
+                    project_id,
+                    "[SECURITY] Tip: Remove .env/keys from GitHub, rotate exposed keys, and use Dashboard -> Environment Variables.",
+                )
+            else:
+                push_log(project_id, "[SECURITY] ✅ Repo secret scan passed (no .env or exposed keys found).")
+        except Exception as scan_err:
+            push_log(project_id, f"[SECURITY] Warning: Repo secret scan skipped ({scan_err})")
 
         # 2.5 Resolve root directory
         root_dir = project.get("root_directory") or "/"
@@ -311,9 +466,20 @@ def run_pipeline(project_id: str):
 
         # 3. Detect language
         push_log(project_id, f"Detecting language in {root_dir}...")
-        project_type = project.get("project_type")
         lang = detect_language(build_path, project_type=project_type, root_dir=root_dir)
         push_log(project_id, f"Detected: {lang}")
+
+        # 3.2 Discover backend HTTP routes for the Built-in API Tester
+        if project_type != "frontend" and lang != "static":
+            try:
+                discovered_routes = scan_routes(build_path)
+                _safe_project_update(project_id, {"api_routes": discovered_routes})
+                if discovered_routes:
+                    push_log(project_id, f"[API] Discovered {len(discovered_routes)} route(s) for API Tester.")
+            except Exception:
+                pass
+        else:
+            _safe_project_update(project_id, {"api_routes": []})
         
         # 3.5 Check for heavy/unsupported packages that would crash the server
         _check_heavy_packages(project_id, build_path)
@@ -332,11 +498,21 @@ def run_pipeline(project_id: str):
             if build_args:
                 push_log(project_id, f"Injected build-time env vars: {list(build_args.keys())}")
 
-        # Auto-generate .dockerignore to speed up builds and reduce image size
+        # Auto-generate or harden .dockerignore so .env* files aren't baked into Docker layers
         dockerignore_path = os.path.join(build_path, ".dockerignore")
         if not os.path.exists(dockerignore_path):
             with open(dockerignore_path, "w") as f:
-                f.write("node_modules\n.git\n.env\n*.log\ndist\nbuild\n.next\n__pycache__\n*.pyc\n.venv\nvenv\n")
+                f.write("node_modules\n.git\n.env\n.env.*\n*.log\ndist\nbuild\n.next\n__pycache__\n*.pyc\n.venv\nvenv\n")
+        else:
+            try:
+                with open(dockerignore_path, "r", encoding="utf-8", errors="ignore") as f:
+                    existing_ignore = f.read()
+                lines_set = {ln.strip() for ln in existing_ignore.splitlines()}
+                if ".env" not in lines_set or ".env.*" not in lines_set:
+                    with open(dockerignore_path, "a", encoding="utf-8") as f:
+                        f.write("\n# Added by Deployat security guard\n.env\n.env.*\n")
+            except Exception:
+                pass
 
         # Write entrypoint.sh for frontend apps (enables runtime API proxying via VITE_API_URL)
         entrypoint_path = os.path.join(build_path, ".deployly-entrypoint.sh")
@@ -349,18 +525,14 @@ def run_pipeline(project_id: str):
         if build_args:
             push_log(project_id, f"Build args detected: {list(build_args.keys())}")
 
-        # 4. Build Docker Image
+        # 4. Build Docker Image (build to :candidate first so live :latest stays untouched on build error)
         push_log(project_id, "Building Docker image. This may take a minute...")
-        image_name = f"{safe_name}:latest"
         
-        cmd = ["docker", "build", "-t", image_name, build_path]
+        cmd = ["docker", "build", "-t", candidate_image, build_path]
         # Use cached layers from previous builds for faster redeploys
-        try:
-            docker_client.images.get(image_name)
-            cmd.extend(["--cache-from", image_name])
+        if had_existing_image:
+            cmd.extend(["--cache-from", latest_image])
             push_log(project_id, "Using cached layers from previous build for speed ⚡")
-        except docker.errors.ImageNotFound:
-            pass
         # Bust Docker cache when frontend env vars change (VITE_/REACT_APP_/NEXT_PUBLIC_)
         # These are baked into JS at build time — cached builds would use stale values
         if build_args:
@@ -378,15 +550,12 @@ def run_pipeline(project_id: str):
             bufsize=1
         )
         
-        # Background timer: kill the build if it exceeds 10 minutes
-        # This handles the case where stdout blocks forever (e.g., npm install hangs on network drop)
-        build_timeout = 1200  # 20 minutes (allows for slow internet)
+        # Background timer: kill the build if it exceeds 20 minutes
+        build_timeout = 1200
         build_killed = [False]
         build_done = threading.Event()
         def _kill_on_timeout():
-            # Wait for build_done signal OR timeout (whichever comes first)
             if not build_done.wait(timeout=build_timeout):
-                # Timeout expired and build is still running
                 if process.poll() is None:
                     build_killed[0] = True
                     process.kill()
@@ -419,18 +588,24 @@ def run_pipeline(project_id: str):
         # Brief cooldown to let Windows sockets recover after rapid build log streaming
         time.sleep(2)
 
-        # 5. Clean up old container by NAME (not container_id, which may be stale)
+        # 5. Promote :latest -> :previous (backup) and :candidate -> :latest
+        cand_img = docker_client.images.get(candidate_image)
+        new_image_id = cand_img.id
+        if had_existing_image:
+            try:
+                old_img = docker_client.images.get(latest_image)
+                prev_image_id = old_img.id
+                old_img.tag(safe_name, "previous")
+                push_log(project_id, "Saved previous working image as backup for rollback.")
+            except Exception:
+                pass
+        cand_img.tag(safe_name, "latest")
         try:
-            old_container = docker_client.containers.get(safe_name)
-            push_log(project_id, "Stopping old version...")
-            old_container.stop(timeout=2)
-            old_container.remove(force=True)
-        except docker.errors.NotFound:
-            pass
+            docker_client.images.remove(candidate_image)
         except Exception:
             pass
 
-        # 6. Prepare Runtime (Ports & Env Vars)
+        # 6. Prepare Runtime Port
         port = project.get("port")
         if port:
             port_check = supabase.table("port_registry").select("project_id").eq("port", port).execute()
@@ -438,63 +613,19 @@ def run_pipeline(project_id: str):
                 port = get_free_port(project_id)
         else:
             port = get_free_port(project_id)
-        
-        # Default PORT env var for the app inside the container
-        user_set_port = "PORT" in env_vars
-        if not user_set_port:
-            env_vars["PORT"] = "8080"
-        
-        # Auto-detect container port from Dockerfile EXPOSE statement
-        # User-provided PORT env var takes priority over EXPOSE
-        container_port = env_vars["PORT"]
-        dockerfile_path = os.path.join(build_path, "Dockerfile")
-        if os.path.exists(dockerfile_path):
-            try:
-                with open(dockerfile_path) as df:
-                    for line in df:
-                        line = line.strip()
-                        if line.upper().startswith("EXPOSE"):
-                            exposed = line.split()[1] if len(line.split()) > 1 else None
-                            if exposed and exposed.isdigit():
-                                if not user_set_port:
-                                    container_port = exposed
-                                    env_vars["PORT"] = exposed  # Sync so app listens on the same port Docker maps to
-                                    push_log(project_id, f"Detected EXPOSE {container_port} from Dockerfile")
-                                else:
-                                    push_log(project_id, f"Dockerfile EXPOSE {exposed} ignored (user PORT={container_port} takes priority)")
-                                break
-            except Exception:
-                pass
 
-        # 7. Run the new container
+        # 7. Stop old container & start new container from :latest
         push_log(project_id, f"Starting container on port {port}...")
-        
-        # Ensure the shared Docker network exists (for container-to-container communication on AWS)
-        try:
-            docker_client.networks.get(config.DOCKER_NETWORK)
-        except docker.errors.NotFound:
-            docker_client.networks.create(config.DOCKER_NETWORK, driver="bridge")
-            push_log(project_id, f"Created Docker network: {config.DOCKER_NETWORK}")
-        
-        run_kwargs = {
-            "image": image_name,
-            "detach": True,
-            "ports": {f"{container_port}/tcp": port},
-            "environment": env_vars,
-            "mem_limit": config.CONTAINER_MEM_LIMIT_FRONTEND if project.get("project_type") == "frontend" else config.CONTAINER_MEM_LIMIT_BACKEND,
-            "cpu_period": config.CONTAINER_CPU_PERIOD,
-            "cpu_quota": config.CONTAINER_CPU_QUOTA,
-            "name": safe_name,
-            "network": config.DOCKER_NETWORK,
-            "restart_policy": {"Name": "unless-stopped"}
-        }
-        
-        # Override start command if provided (only for backend — frontend uses Dockerfile CMD)
-        start_cmd = project.get("start_command")
-        if start_cmd and start_cmd.strip() and project.get("project_type") != "frontend":
-            run_kwargs["command"] = ["sh", "-c", start_cmd.strip()]
-            
-        container = docker_client.containers.run(**run_kwargs)
+        dockerfile_path = os.path.join(build_path, "Dockerfile")
+        switched_to_new_container = True
+        container = start_container_from_image(
+            project=project,
+            image_name=latest_image,
+            port=port,
+            env_vars=env_vars,
+            dockerfile_path=dockerfile_path,
+            push_log_fn=lambda msg: push_log(project_id, msg),
+        )
 
         # 8. Health Check — wait for container to be running AND responsive
         push_log(project_id, "Running health check...")
@@ -502,10 +633,11 @@ def run_pipeline(project_id: str):
         for attempt in range(15):
             time.sleep(1)
             container.reload()
-            if container.status != "running":
+            restart_count = container.attrs.get("RestartCount", 0)
+            if container.status != "running" or restart_count > 0:
                 logs = container.logs(tail=30).decode('utf-8', errors='replace')
                 push_log(project_id, f"CRASH LOGS:\n{logs}")
-                raise Exception("Container crashed immediately after starting.")
+                raise Exception(f"Container crashed immediately after starting.\n{logs[-500:]}")
             try:
                 resp = requests.get(f"http://127.0.0.1:{port}/", timeout=2)
                 if resp.status_code < 500:
@@ -522,6 +654,12 @@ def run_pipeline(project_id: str):
             "container_id": container.id,
             "port": port
         })
+        _safe_project_update(project_id, {
+            "has_previous_version": _image_exists(previous_image),
+            "last_deploy_status": "SUCCESS",
+            "last_deploy_error": None,
+            "detected_runtime": lang,
+        })
         redis_client.set(f"last_active:{project_id}", time.time())
 
         push_log(project_id, "🚀 Deploy successful! App is now live.")
@@ -532,32 +670,117 @@ def run_pipeline(project_id: str):
 
 
     except Exception as e:
-        update_status(project_id, "FAILED")
-        push_log(project_id, f"Deploy failed: {str(e)}")
-        
-        # Release the port so it can be reused by future deploys
+        err_text = str(e)
+        push_log(project_id, f"Deploy failed: {err_text}")
+
+        # Clean up any leftover :candidate tag
         try:
-            supabase.table("port_registry").update({
-                "in_use": False, "project_id": None
-            }).eq("project_id", project_id).execute()
-            push_log(project_id, "🔓 Released port allocation.")
+            if _image_exists(candidate_image):
+                docker_client.images.remove(candidate_image, force=True)
         except Exception:
             pass
-        
-        # Auto-cleanup failed containers and images
-        container_name = f"deploy-{project_id[:8]}"
-        try:
-            container = docker_client.containers.get(container_name)
-            container.remove(force=True)
-            push_log(project_id, "🧹 Cleaned up failed container.")
-        except Exception:
-            pass
-        
-        try:
-            docker_client.images.remove(f"deploy-{project_id[:8]}", force=True)
-            push_log(project_id, "🧹 Cleaned up failed image.")
-        except Exception:
-            pass
+
+        # --- AUTO-ROLLBACK PROTECTION ---
+        rolled_back = False
+
+        # Case A: Build failed BEFORE we stopped the old running container
+        if not switched_to_new_container and old_running_container and had_existing_image:
+            try:
+                live_c = docker_client.containers.get(safe_name)
+                if live_c.status == "running":
+                    update_status(project_id, "RUNNING")
+                    _safe_project_update(project_id, {
+                        "has_previous_version": _image_exists(previous_image),
+                        "last_deploy_status": "FAILED_KEPT_PREVIOUS",
+                        "last_deploy_error": err_text[:1000],
+                    })
+                    push_log(project_id, "🛡️ Build failed before cutover — kept previous working version running with zero downtime.")
+                    rolled_back = True
+            except Exception:
+                pass
+
+        # Case B: New container crashed AFTER cutover — restore :previous image
+        if not rolled_back and switched_to_new_container and _image_exists(previous_image):
+            push_log(project_id, "🔄 New version failed health check — attempting automatic rollback to previous version...")
+            try:
+                try:
+                    broken_c = docker_client.containers.get(safe_name)
+                    broken_c.stop(timeout=1)
+                    broken_c.remove(force=True)
+                except Exception:
+                    pass
+
+                prev_img = docker_client.images.get(previous_image)
+                prev_img.tag(safe_name, "latest")
+                try:
+                    docker_client.images.remove(previous_image)
+                except Exception:
+                    pass
+                if new_image_id and prev_image_id and new_image_id != prev_image_id:
+                    try:
+                        docker_client.images.remove(new_image_id, force=True)
+                    except Exception:
+                        pass
+
+                rb_port = project.get("port") or get_free_port(project_id)
+                rb_container = start_container_from_image(
+                    project=project,
+                    image_name=latest_image,
+                    port=rb_port,
+                    push_log_fn=lambda msg: push_log(project_id, msg),
+                )
+                time.sleep(3)
+                rb_container.reload()
+                if rb_container.status == "running":
+                    update_status(project_id, "RUNNING", {
+                        "container_id": rb_container.id,
+                        "port": rb_port,
+                    })
+                    _safe_project_update(project_id, {
+                        "has_previous_version": False,
+                        "last_deploy_status": "ROLLED_BACK",
+                        "last_deploy_error": err_text[:1000],
+                    })
+                    redis_client.set(f"last_active:{project_id}", time.time())
+                    push_log(project_id, "✅ Auto-rollback succeeded! Previous working version is back live.")
+                    import nginx_config
+                    nginx_config.generate_nginx_config()
+                    rolled_back = True
+                else:
+                    push_log(project_id, "Auto-rollback container also failed to stay running.")
+            except Exception as rb_err:
+                push_log(project_id, f"Auto-rollback error: {rb_err}")
+
+        if not rolled_back:
+            update_status(project_id, "FAILED")
+            _safe_project_update(project_id, {
+                "has_previous_version": _image_exists(previous_image),
+                "last_deploy_status": "FAILED",
+                "last_deploy_error": err_text[:1000],
+            })
+
+            # Release the port so it can be reused by future deploys
+            try:
+                supabase.table("port_registry").update({
+                    "in_use": False, "project_id": None
+                }).eq("project_id", project_id).execute()
+                push_log(project_id, "🔓 Released port allocation.")
+            except Exception:
+                pass
+            
+            # Auto-cleanup failed containers and images
+            try:
+                container = docker_client.containers.get(safe_name)
+                container.remove(force=True)
+                push_log(project_id, "🧹 Cleaned up failed container.")
+            except Exception:
+                pass
+            
+            try:
+                docker_client.images.remove(latest_image, force=True)
+                push_log(project_id, "🧹 Cleaned up failed image.")
+            except Exception:
+                pass
         
     finally:
         # Always clean up the cloned code

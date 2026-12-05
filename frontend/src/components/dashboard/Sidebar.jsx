@@ -1,5 +1,5 @@
 import React from 'react';
-import { Layers, LayoutDashboard, Terminal, Database, Settings, LogOut, Info } from 'lucide-react';
+import { Layers, LayoutDashboard, Terminal, Database, Settings, LogOut, Info, Zap } from 'lucide-react';
 import DeployatLogo from '../common/DeployatLogo';
 import GithubIcon from '../common/GithubIcon';
 
@@ -82,6 +82,24 @@ export default function Sidebar({
             <Terminal className="w-4.5 h-4.5 text-[#3fb950]" />
             <span>Logs</span>
           </button>
+
+          {selectedProject?.project_type !== 'frontend' && (
+            <button
+              onClick={() => {
+                if (!selectedProject && projects.length > 0) handleSelectProject(projects[0].id);
+                setActiveTab('api-tester');
+              }}
+              disabled={projects.length === 0}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                activeTab === 'api-tester'
+                  ? 'bg-[#21262d] text-[#f0f6fc] border border-[#30363d] shadow-sm font-semibold'
+                  : 'text-[#8b949e] hover:text-[#f0f6fc] hover:bg-[#161b22] border border-transparent font-medium'
+              }`}
+            >
+              <Zap className="w-4.5 h-4.5 text-[#3fb950]" />
+              <span>API Tester</span>
+            </button>
+          )}
 
           <button
             onClick={() => {

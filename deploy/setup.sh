@@ -39,6 +39,7 @@ read -p "FERNET_KEY: " FERNET_KEY
 read -p "GITHUB_CLIENT_ID: " GITHUB_CLIENT_ID
 read -p "GITHUB_CLIENT_SECRET: " GITHUB_CLIENT_SECRET
 read -p "GITHUB_WEBHOOK_SECRET: " GITHUB_WEBHOOK_SECRET
+read -p "GEMINI_API_KEY (optional, leave empty to disable AI assistant): " GEMINI_API_KEY
 
 # Frontend env
 echo ""
@@ -138,6 +139,7 @@ FERNET_KEY=${FERNET_KEY}
 GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID}
 GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET}
 GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
+GEMINI_API_KEY=${GEMINI_API_KEY}
 REDIS_URL=redis://localhost:6379
 
 # Server (port 8000 is fine on Linux — no Docker Desktop conflict)
@@ -271,6 +273,16 @@ server {
     location /assets/ {
         proxy_pass http://127.0.0.1:8000/assets/;
         proxy_set_header Host \$host;
+    }
+
+    # AI Assistant
+    location /ai/ {
+        proxy_pass http://127.0.0.1:8000/ai/;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_read_timeout 60s;
     }
 }
 NGINXEOF

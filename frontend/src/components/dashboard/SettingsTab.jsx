@@ -8,18 +8,19 @@ export default function SettingsTab({
   isSavingSettings,
   setDeleteConfirmProject
 }) {
-  if (!selectedProject) return null;
-
-  const [localName, setLocalName] = useState(getProjectDisplayName(selectedProject));
-  const [localRootDir, setLocalRootDir] = useState(selectedProject.root_directory || '/');
-  const [localStartCmd, setLocalStartCmd] = useState(selectedProject.start_command || '');
+  const [localName, setLocalName] = useState(() => getProjectDisplayName(selectedProject));
+  const [localRootDir, setLocalRootDir] = useState(selectedProject?.root_directory || '/');
+  const [localStartCmd, setLocalStartCmd] = useState(selectedProject?.start_command || '');
 
   // Re-sync only when switching to a DIFFERENT project
   useEffect(() => {
+    if (!selectedProject) return;
     setLocalName(getProjectDisplayName(selectedProject));
     setLocalRootDir(selectedProject.root_directory || '/');
     setLocalStartCmd(selectedProject.start_command || '');
-  }, [selectedProject.id]);
+  }, [selectedProject?.id]);
+
+  if (!selectedProject) return null;
 
   const onSubmit = (e) => {
     e.preventDefault();
