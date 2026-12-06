@@ -1,11 +1,28 @@
 import React from 'react';
 
-export default function DeployatLogo({ className = "w-8 h-8" }) {
+export default function DeployatLogo({ className = "" }) {
   return (
-    <div className={`${className} rounded-lg bg-[#238636] flex items-center justify-center text-white shrink-0 shadow-md shadow-[#238636]/30 transition-transform hover:scale-105`}>
-      <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-        <path d="M12 2.5L2.5 19.5H8.5L12 12.5L15.5 19.5H21.5L12 2.5Z" />
-      </svg>
+    <div className={`inline-flex flex-col items-stretch select-none ${className}`}>
+      <span className="text-xl font-extrabold text-[#f0f6fc] tracking-tight leading-none">
+        Deployat
+      </span>
+      <div className="flex items-center w-full mt-1">
+        <span className="flex-1 h-[2.5px] rounded-l-full bg-gradient-to-r from-[#238636] to-[#3fb950]" />
+        <svg
+          className="w-2.5 h-2.5 -ml-1 shrink-0 text-[#3fb950]"
+          viewBox="0 0 10 10"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M2 1.5L8 5L2 8.5"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
     </div>
   );
 }

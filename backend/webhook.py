@@ -14,6 +14,7 @@ import config
 from database import supabase
 from cryptography.fernet import Fernet
 from auth import get_current_user, get_user_id_from_supabase
+from git_utils import sanitize_branch_name, branch_matches_project
 
 def normalize_github_url(url):
     """Strip .git suffix and trailing slashes for consistent comparison."""
@@ -71,21 +72,24 @@ async def github_webhook(
     # Extract branch name (handle refs/heads/release/v1 → release/v1)
     ref = data["ref"]
     branch = ref.replace("refs/heads/", "") if ref.startswith("refs/heads/") else ref.split("/")[-1]
-    allowed_branches = ["main", "master", "develop", "staging"]
-    if branch not in allowed_branches:
-        return {"status": "ignored", "message": f"Ignored push to branch: {branch}"}
 
     github_url = data["repository"]["html_url"]
     
-    # 4. Find the project in Supabase by github_url
+    # 4. Find the project(s) in Supabase by github_url
     projects_query = supabase.table("projects").select("*").eq("github_url", normalize_github_url(github_url)).execute()
     
     if len(projects_query.data) == 0:
         return {"status": "ignored", "message": "Project not registered in Deploy"}
-    
-    # Deploy ALL projects from this repo (e.g., both frontend and backend from same repo)
+
+    # Deploy only projects whose configured branch matches the pushed branch
+    matching_projects = [
+        p for p in projects_query.data if branch_matches_project(branch, p.get("branch"))
+    ]
+    if not matching_projects:
+        return {"status": "ignored", "message": f"Ignored push to branch: {branch}"}
+
     queued_ids = []
-    for project in projects_query.data:
+    for project in matching_projects:
         project_id = project["id"]
         
         # 5. Check the platform-wide active apps limit before queueing
@@ -167,6 +171,10 @@ async def manual_deploy(request: Request):
             root_directory = data.get("root_directory")
             start_command = data.get("start_command")
             env_vars = data.get("env_vars")
+            try:
+                branch = sanitize_branch_name(data.get("branch"), default="main")
+            except ValueError as branch_err:
+                raise HTTPException(status_code=400, detail=str(branch_err))
             
             # Auto-generate subdomain from repo name
             import re
@@ -188,6 +196,7 @@ async def manual_deploy(request: Request):
                 "status": "QUEUED",
                 "subdomain": subdomain,
                 "project_type": project_type,
+                "branch": branch,
                 "name": repo_name
             }
             if root_directory:
@@ -198,8 +207,12 @@ async def manual_deploy(request: Request):
             try:
                 res = supabase.table("projects").insert(project_data).execute()
             except Exception as insert_err:
-                if "project_type" in str(insert_err):
-                    project_data.pop("project_type", None)
+                err_str = str(insert_err)
+                if "project_type" in err_str or "branch" in err_str:
+                    if "project_type" in err_str:
+                        project_data.pop("project_type", None)
+                    if "branch" in err_str:
+                        project_data.pop("branch", None)
                     res = supabase.table("projects").insert(project_data).execute()
                 else:
                     raise insert_err

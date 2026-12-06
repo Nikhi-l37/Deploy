@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, GitBranch, Folder, Play, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { Settings, GitBranch, Folder, Play, RefreshCw, Save, Trash2, Webhook, Copy, Check } from 'lucide-react';
 import { getProjectDisplayName } from '../../utils/helpers';
+import { BACKEND_URL } from '../../utils/constants';
 
 export default function SettingsTab({
   selectedProject,
@@ -8,23 +9,48 @@ export default function SettingsTab({
   isSavingSettings,
   setDeleteConfirmProject
 }) {
+  const [localName, setLocalName] = useState(() => getProjectDisplayName(selectedProject));
+  const [localBranch, setLocalBranch] = useState(selectedProject?.branch || 'main');
+  const [localRootDir, setLocalRootDir] = useState(selectedProject?.root_directory || '/');
+  const [localStartCmd, setLocalStartCmd] = useState(selectedProject?.start_command || '');
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+
+  const projectId = selectedProject?.id;
+  const projectNameVal = selectedProject?.name;
+  const projectGithubUrl = selectedProject?.github_url;
+  const projectBranch = selectedProject?.branch;
+  const projectRootDir = selectedProject?.root_directory;
+  const projectStartCmd = selectedProject?.start_command;
+
+  // Re-sync when switching projects or when saved project fields change
+  useEffect(() => {
+    if (!projectId) return;
+    const derivedName = projectNameVal || projectGithubUrl?.split('/').pop()?.replace('.git', '') || 'Project';
+    setLocalName(derivedName);
+    setLocalBranch(projectBranch || 'main');
+    setLocalRootDir(projectRootDir || '/');
+    setLocalStartCmd(projectStartCmd || '');
+  }, [projectId, projectNameVal, projectGithubUrl, projectBranch, projectRootDir, projectStartCmd]);
+
   if (!selectedProject) return null;
 
-  const [localName, setLocalName] = useState(getProjectDisplayName(selectedProject));
-  const [localRootDir, setLocalRootDir] = useState(selectedProject.root_directory || '/');
-  const [localStartCmd, setLocalStartCmd] = useState(selectedProject.start_command || '');
+  const isLocalHost =
+    window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  const webhookUrl = isLocalHost
+    ? `${BACKEND_URL.replace(/\/$/, '')}/webhook/`
+    : `${window.location.origin}/webhook/`;
 
-  // Re-sync only when switching to a DIFFERENT project
-  useEffect(() => {
-    setLocalName(getProjectDisplayName(selectedProject));
-    setLocalRootDir(selectedProject.root_directory || '/');
-    setLocalStartCmd(selectedProject.start_command || '');
-  }, [selectedProject.id]);
+  const handleCopyWebhook = () => {
+    navigator.clipboard.writeText(webhookUrl);
+    setCopiedWebhook(true);
+    setTimeout(() => setCopiedWebhook(false), 2000);
+  };
 
   const onSubmit = (e) => {
     e.preventDefault();
     handleSaveSettings({
       name: localName,
+      branch: localBranch,
       root_directory: localRootDir,
       start_command: localStartCmd
     });
@@ -58,6 +84,20 @@ export default function SettingsTab({
 
         <div className="space-y-2 pt-4 border-t border-[#30363d]">
           <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
+            <GitBranch className="w-4 h-4 text-[#3fb950]" /> Git Branch
+          </label>
+          <p className="text-xs text-[#8b949e]">Branch built during manual redeploys and matched on automatic GitHub webhook pushes.</p>
+          <input 
+            type="text" 
+            value={localBranch}
+            onChange={(e) => setLocalBranch(e.target.value)}
+            placeholder="main"
+            className="input-field max-w-md font-mono text-sm py-2 px-3.5"
+          />
+        </div>
+
+        <div className="space-y-2 pt-4 border-t border-[#30363d]">
+          <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
             <Folder className="w-4 h-4 text-[#d29922]" /> Root Directory
           </label>
           <p className="text-xs text-[#8b949e]">Specify the folder inside your repo where code resides (useful for monorepos, e.g. <code className="bg-[#0d1117] text-[#58a6ff] px-1 py-0.5 rounded text-xs font-mono">/server</code> or <code className="bg-[#0d1117] text-[#58a6ff] px-1 py-0.5 rounded text-xs font-mono">/backend</code>).</p>
@@ -84,7 +124,7 @@ export default function SettingsTab({
           />
         </div>
 
-        <div className="pt-2">
+        <div className="pt-2 flex flex-wrap items-center gap-3">
           <button type="submit" disabled={isSavingSettings} className="btn btn-primary text-xs font-semibold px-5 py-2.5">
             {isSavingSettings ? (
               <><RefreshCw className="w-4 h-4 animate-spin" /> Saving...</>
@@ -92,8 +132,51 @@ export default function SettingsTab({
               <><Save className="w-4 h-4" /> Save Settings</>
             )}
           </button>
+          <span className="text-xs text-[#8b949e]">
+            Branch, Root Dir, and Start Command changes apply on your next Redeploy.
+          </span>
         </div>
       </form>
+
+      {/* Auto-Deploy GitHub Webhook Info */}
+      <div className="bg-[#161b22] border border-[#30363d] rounded-xl p-6 space-y-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Webhook className="w-4.5 h-4.5 text-[#58a6ff]" />
+            <h3 className="text-sm font-bold text-[#f0f6fc]">Auto-Deploy on Git Push (GitHub Webhook)</h3>
+          </div>
+          <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#0d1117] text-[#3fb950] border border-[#30363d]">
+            Tracking: {selectedProject.branch || 'main'}
+          </span>
+        </div>
+        <p className="text-xs text-[#8b949e] leading-relaxed">
+          Automatically rebuild and redeploy whenever you push commits to branch{' '}
+          <code className="bg-[#0d1117] text-[#f0f6fc] px-1.5 py-0.5 rounded font-mono">{selectedProject.branch || 'main'}</code>.
+        </p>
+
+        <div className="flex items-center gap-2">
+          <code className="flex-1 bg-[#0d1117] border border-[#30363d] rounded-lg px-3 py-2 text-xs font-mono text-[#58a6ff] truncate">
+            {webhookUrl}
+          </code>
+          <button
+            type="button"
+            onClick={handleCopyWebhook}
+            className="btn btn-outline text-xs px-3 py-2 flex items-center gap-1.5 shrink-0"
+          >
+            {copiedWebhook ? (
+              <><Check className="w-3.5 h-3.5 text-[#3fb950]" /> Copied</>
+            ) : (
+              <><Copy className="w-3.5 h-3.5" /> Copy URL</>
+            )}
+          </button>
+        </div>
+
+        <ol className="text-xs text-[#8b949e] space-y-1 list-decimal list-inside">
+          <li>Open your GitHub repository → <strong className="text-[#c9d1d9]">Settings → Webhooks → Add webhook</strong>.</li>
+          <li>Paste the Payload URL above, set Content type to <code className="bg-[#0d1117] text-[#c9d1d9] px-1 rounded">application/json</code>, and enter your server&apos;s <code className="bg-[#0d1117] text-[#bc8cff] px-1 rounded">GITHUB_WEBHOOK_SECRET</code>.</li>
+          <li>Select <strong className="text-[#c9d1d9]">Just the push event</strong> and save.</li>
+        </ol>
+      </div>
 
       {/* Danger Zone */}
       <div className="space-y-3">

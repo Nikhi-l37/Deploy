@@ -1,8 +1,8 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   Activity, Code, Layers, AlertCircle, AlertTriangle, Info, 
   Globe, Folder, Play, Database, Plus, RefreshCw, X, GitBranch,
-  Upload, FileText
+  Upload, FileText, ShieldAlert
 } from 'lucide-react';
 import { isValidGithubUrl } from '../../utils/helpers';
 
@@ -15,6 +15,8 @@ export default function DeployModal({
   setGithubUrl,
   newProjectType,
   setNewProjectType,
+  newBranch = 'main',
+  setNewBranch,
   repoDetails,
   newRootDir,
   setNewRootDir,
@@ -23,6 +25,7 @@ export default function DeployModal({
   newEnvVars,
   setNewEnvVars,
   handleCreateProject,
+  onScanRepo,
   isSubmitting,
   projects = []
 }) {
@@ -49,15 +52,43 @@ export default function DeployModal({
     return { allowed: ['backend', 'frontend'], warning: null };
   }, [projects]);
 
-  // Track paste box visibility per section (must be before early return)
+  // Track paste box visibility and repo secret scan state (must be before early return)
   const [pasteBoxes, setPasteBoxes] = useState({});
   const [pasteContents, setPasteContents] = useState({});
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanResult, setScanResult] = useState(null);
+  const [scanError, setScanError] = useState(null);
 
   if (!showModal) return null;
 
   const handleClose = () => {
+    setScanResult(null);
+    setScanError(null);
+    setIsScanning(false);
     setShowModal(false);
     setDeployStep(1);
+  };
+
+  const handleScanAndNext = async () => {
+    if (!onScanRepo) {
+      setDeployStep(2);
+      return;
+    }
+    setIsScanning(true);
+    setScanError(null);
+    setScanResult(null);
+    try {
+      const data = await onScanRepo(githubUrl, newProjectType, newBranch);
+      if (data?.has_issues && data.findings?.length > 0) {
+        setScanResult(data);
+      } else {
+        setDeployStep(2);
+      }
+    } catch (err) {
+      setScanError(err.response?.data?.detail || err.message || 'Could not scan repository.');
+    } finally {
+      setIsScanning(false);
+    }
   };
 
 
@@ -210,13 +241,16 @@ export default function DeployModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-[#010409]/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all duration-200 animate-fade-in">
+    <div
+      className="fixed inset-0 bg-[#010409]/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all duration-200 animate-fade-in"
+      onClick={handleClose}
+    >
       <div 
-        className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-2xl overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.8),0_16px_32px_rgba(1,4,9,0.85)] flex flex-col"
+        className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.8),0_16px_32px_rgba(1,4,9,0.85)] flex flex-col"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="px-6 py-4 bg-[#161b22] border-b border-[#30363d] flex items-center justify-between">
+        <div className="px-6 py-4 bg-[#161b22] border-b border-[#30363d] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-md bg-[#238636]/15 border border-[#238636]/40 flex items-center justify-center">
               <Activity className="w-4.5 h-4.5 text-[#3fb950]" />
@@ -245,8 +279,8 @@ export default function DeployModal({
         
         {/* Modal Step 1 */}
         {deployStep === 1 ? (
-          <div>
-            <div className="p-6 bg-[#0d1117] space-y-4 min-h-[400px]">
+          <div className="flex flex-col flex-1 min-h-0">
+            <div className="p-6 bg-[#0d1117] space-y-4 flex-1 overflow-y-auto">
               <div className="space-y-2">
                 <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
                   <Code className="w-4 h-4 text-[#58a6ff]" /> GitHub Repository URL
@@ -256,7 +290,11 @@ export default function DeployModal({
                   required
                   placeholder="https://github.com/username/repository"
                   value={githubUrl}
-                  onChange={(e) => setGithubUrl(e.target.value)}
+                  onChange={(e) => {
+                    setGithubUrl(e.target.value);
+                    setScanResult(null);
+                    setScanError(null);
+                  }}
                   className={`input-field font-mono text-sm py-2.5 px-3.5 transition-colors ${
                     githubUrl.trim() && !isValidGithubUrl(githubUrl)
                       ? 'border-[#da3633] focus:border-[#da3633]'
@@ -282,6 +320,27 @@ export default function DeployModal({
                 )}
               </div>
 
+              {/* Git Branch */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
+                    <GitBranch className="w-4 h-4 text-[#3fb950]" /> Branch
+                  </label>
+                  <span className="text-[11px] text-[#8b949e]">Default: main</span>
+                </div>
+                <input
+                  type="text"
+                  placeholder="main"
+                  value={newBranch}
+                  onChange={(e) => {
+                    setNewBranch?.(e.target.value);
+                    setScanResult(null);
+                    setScanError(null);
+                  }}
+                  className="input-field font-mono text-sm py-2 px-3.5"
+                />
+              </div>
+
               {/* Project Type Selector */}
               <div className="space-y-2.5">
                 <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
@@ -297,7 +356,13 @@ export default function DeployModal({
                       <button
                         key={type.value}
                         type="button"
-                        onClick={() => isAllowed && setNewProjectType(type.value)}
+                        onClick={() => {
+                          if (isAllowed) {
+                            setNewProjectType(type.value);
+                            setScanResult(null);
+                            setScanError(null);
+                          }
+                        }}
                         disabled={!isAllowed}
                         className={`p-3 rounded-lg border text-center transition-all ${
                           !isAllowed
@@ -341,6 +406,75 @@ export default function DeployModal({
               </div>
 
               <div className="space-y-2.5 pt-1">
+                {/* Security Scan Results Alert */}
+                {scanResult && (
+                  <div className="p-3.5 rounded-lg bg-[#da3633]/10 border border-[#da3633]/40 space-y-2.5 animate-fade-in">
+                    <div className="flex items-start gap-2.5">
+                      <ShieldAlert className="w-5 h-5 text-[#f85149] shrink-0 mt-0.5" />
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <div className="text-xs font-bold text-[#f85149]">
+                          Sensitive files or API keys detected ({scanResult.findings.length})
+                        </div>
+                        <p className="text-[11px] text-[#c9d1d9] leading-relaxed">
+                          Your repository is public. Anyone on GitHub can read these secrets. Remove them from GitHub, rotate the keys, and add them in Step 2 (Environment Variables) instead.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                      {scanResult.findings.map((f, idx) => (
+                        <div key={idx} className="bg-[#0d1117] border border-[#30363d] rounded px-2.5 py-1.5 text-[11px] font-mono flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className={`inline-block uppercase text-[9px] font-bold px-1.5 py-0.2 rounded mr-1.5 ${
+                              f.severity === 'critical' ? 'bg-[#da3633]/25 text-[#f85149]' : 'bg-[#d29922]/25 text-[#d29922]'
+                            }`}>
+                              {f.severity}
+                            </span>
+                            <span className="text-[#f0f6fc] break-all">{f.file}:{f.line}</span>
+                            <div className="text-[#8b949e] text-[10px] font-sans mt-0.5">{f.message}</div>
+                          </div>
+                          {f.preview && (
+                            <span className="text-[#bc8cff] shrink-0">{f.preview}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleClose}
+                        className="btn btn-outline text-xs px-3 py-1.5"
+                      >
+                        Cancel & Fix Repo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeployStep(2)}
+                        className="text-xs font-semibold px-3 py-1.5 rounded-md bg-[#da3633]/20 hover:bg-[#da3633]/35 text-[#f85149] border border-[#da3633]/40 transition-colors cursor-pointer"
+                      >
+                        I Understand, Continue Anyway →
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {scanError && (
+                  <div className="p-3 rounded-lg bg-[#d29922]/10 border border-[#d29922]/40 text-xs space-y-2 animate-fade-in">
+                    <div className="flex items-start gap-2 text-[#d29922]">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{scanError}</span>
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setDeployStep(2)}
+                        className="text-[11px] text-[#8b949e] hover:text-[#f0f6fc] underline cursor-pointer"
+                      >
+                        Skip scan & continue anyway →
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex items-start gap-2.5 p-3 rounded-lg bg-[#161b22] border border-[#30363d] text-xs">
                   <AlertCircle className="w-4 h-4 text-[#d29922] shrink-0 mt-0.5" />
                   <div className="text-[#8b949e] leading-relaxed">
@@ -359,7 +493,7 @@ export default function DeployModal({
               </div>
             </div>
 
-            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-end gap-3">
+            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-end gap-3 shrink-0">
               <button 
                 type="button" 
                 onClick={handleClose} 
@@ -369,18 +503,22 @@ export default function DeployModal({
               </button>
               <button 
                 type="button" 
-                disabled={!isValidGithubUrl(githubUrl) || deployRestrictions.allowed.length === 0} 
-                onClick={() => setDeployStep(2)} 
-                className="btn btn-primary text-sm font-semibold px-5 py-2"
+                disabled={!isValidGithubUrl(githubUrl) || deployRestrictions.allowed.length === 0 || isScanning} 
+                onClick={handleScanAndNext} 
+                className="btn btn-primary text-sm font-semibold px-5 py-2 flex items-center gap-2"
               >
-                Next →
+                {isScanning ? (
+                  <><RefreshCw className="w-4 h-4 animate-spin" /> Scanning Repo...</>
+                ) : (
+                  'Next →'
+                )}
               </button>
             </div>
           </div>
         ) : (
           /* Modal Step 2 — Single service (backend or frontend) */
-          <form onSubmit={handleCreateProject}>
-            <div className="p-6 bg-[#0d1117] space-y-4 min-h-[400px] max-h-[60vh] overflow-y-auto">
+          <form onSubmit={handleCreateProject} className="flex flex-col flex-1 min-h-0">
+            <div className="p-6 bg-[#0d1117] space-y-4 flex-1 overflow-y-auto">
               {repoDetails && (
                 <div className="p-3 rounded-lg bg-[#161b22] border border-[#30363d] flex items-center justify-between shadow-sm animate-fade-in">
                   <div className="flex items-center gap-2.5">
@@ -394,9 +532,14 @@ export default function DeployModal({
                       </div>
                     </div>
                   </div>
-                  <span className="text-[10px] uppercase font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#21262d] text-[#58a6ff] border border-[#30363d]">
-                    {newProjectType}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#0d1117] text-[#3fb950] border border-[#30363d] inline-flex items-center gap-1">
+                      <GitBranch className="w-3 h-3" /> {newBranch.trim() || 'main'}
+                    </span>
+                    <span className="text-[10px] uppercase font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#21262d] text-[#58a6ff] border border-[#30363d]">
+                      {newProjectType}
+                    </span>
+                  </div>
                 </div>
               )}
 
@@ -482,7 +625,7 @@ export default function DeployModal({
               </div>
             </div>
 
-            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-between items-center">
+            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-between items-center shrink-0">
               <button 
                 type="button" 
                 onClick={() => setDeployStep(1)} 

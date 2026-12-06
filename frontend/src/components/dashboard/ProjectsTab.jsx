@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Layers, Plus, GitBranch, RefreshCw, ExternalLink, Play, Trash2, Copy, Check } from 'lucide-react';
+import { Layers, Plus, GitBranch, RefreshCw, Play, Trash2, Copy, Check, ShieldAlert } from 'lucide-react';
 import { BACKEND_URL } from '../../utils/constants';
+import { getProjectTypeBadge } from '../../utils/helpers';
 
 export default function ProjectsTab({
   projects,
@@ -36,7 +37,8 @@ export default function ProjectsTab({
       </div>
 
       <div className="bg-[#161b22] border border-[#30363d] rounded-xl overflow-hidden shadow-sm">
-        <table className="w-full text-left border-collapse text-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="bg-[#161b22] border-b border-[#30363d] text-xs text-[#8b949e] font-semibold uppercase tracking-wider">
               <th className="py-3.5 px-5">Service Name</th>
@@ -82,9 +84,19 @@ export default function ProjectsTab({
                     <div className="flex items-center gap-3">
                       <GitBranch className="w-4 h-4 text-[#2ea043] group-hover:text-[#3fb950] transition-colors" />
                       <div>
-                        <span className="font-bold text-sm text-[#f0f6fc] group-hover:text-[#58a6ff] transition-colors">
-                          {getProjectDisplayName(project)}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-[#f0f6fc] group-hover:text-[#58a6ff] transition-colors">
+                            {getProjectDisplayName(project)}
+                          </span>
+                          {Array.isArray(project.security_warnings) && project.security_warnings.length > 0 && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold px-1.5 py-0.2 rounded bg-[#da3633]/15 text-[#f85149] border border-[#da3633]/30"
+                              title={`${project.security_warnings.length} repo secret warning(s)`}
+                            >
+                              <ShieldAlert className="w-3 h-3" /> {project.security_warnings.length}
+                            </span>
+                          )}
+                        </div>
                         <span className="text-[11px] text-[#8b949e] block font-mono">ID: {project.id.substring(0, 8)}</span>
                       </div>
                     </div>
@@ -153,7 +165,7 @@ export default function ProjectsTab({
                     )}
                   </td>
                   <td className="py-4 px-5">
-                    <span className="text-[11px] font-mono uppercase font-semibold px-2 py-0.5 rounded bg-[#21262d] text-[#8b949e] border border-[#30363d]">
+                    <span className={`text-[11px] font-mono uppercase font-semibold px-2 py-0.5 rounded border ${getProjectTypeBadge(project.project_type)}`}>
                       {project.project_type || 'backend'}
                     </span>
                   </td>
@@ -162,7 +174,7 @@ export default function ProjectsTab({
                   </td>
                   <td className="py-4 px-5 text-right">
                     <div className="flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-                      {project.status === 'SLEEPING' ? (
+                      {project.status === 'SLEEPING' && (
                         <button 
                           onClick={() => { 
                             window.open(`${BACKEND_URL}/wake-page/${project.id}`, '_blank');
@@ -172,22 +184,22 @@ export default function ProjectsTab({
                         >
                           <Play className="w-3.5 h-3.5 fill-current" /> Wake
                         </button>
-                      ) : (
-                        <button 
-                          onClick={() => setDeleteConfirmProject(project)} 
-                          className="p-2 bg-[#21262d] border border-[#30363d] rounded-md text-[#8b949e] hover:text-[#f85149] hover:bg-[#da3633]/15 hover:border-[#da3633]/30 transition-colors cursor-pointer"
-                          title="Delete Project"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       )}
+                      <button 
+                        onClick={() => setDeleteConfirmProject(project)} 
+                        className="p-2 bg-[#21262d] border border-[#30363d] rounded-md text-[#8b949e] hover:text-[#f85149] hover:bg-[#da3633]/15 hover:border-[#da3633]/30 transition-colors cursor-pointer"
+                        title="Delete Project"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </td>
                 </tr>
               ))
             )}
           </tbody>
-        </table>
+          </table>
+        </div>
       </div>
     </div>
   );

@@ -33,7 +33,7 @@ async def render_style_proxy(project_id: str, request: Request, path: str = ""):
     # Query by ID prefix — UUID columns don't support ilike, so we filter in Python
     # This is fine for a small-scale PaaS (max ~10 projects)
     res = supabase.table("projects").select("*").execute()
-    matching = [p for p in res.data if str(p["id"]).startswith(clean_id)]
+    matching = [p for p in res.data if str(p["id"]).startswith(clean_id) or p.get("subdomain") == clean_id]
     if not matching:
         raise HTTPException(status_code=404, detail="Project not found")
         
@@ -224,15 +224,23 @@ async def render_style_proxy(project_id: str, request: Request, path: str = ""):
             print(f"[Auto-Wake Proxy] Failed to wake container: {e}")
             raise HTTPException(status_code=502, detail=f"Failed to auto-wake application: {str(e)}")
             
-    # For FRONTEND browser requests: redirect to direct port URL so React Router works
+    # For FRONTEND browser requests: redirect to subdomain URL so React Router works
     # (React Router reads window.location.pathname — /service/{id}/ breaks client-side routing)
     # Backend API projects stay proxied so users see the response inline on the platform
+    # Skip redirect if request is already coming through a subdomain (prevents redirect loop)
     accept = request.headers.get("accept", "")
-    if request.method == "GET" and "text/html" in accept and project.get("project_type") == "frontend":
+    request_host = request.headers.get("host", "")
+    import config as _cfg
+    is_subdomain_request = _cfg.DOMAIN_NAME and request_host.endswith(f".{_cfg.DOMAIN_NAME}")
+    if request.method == "GET" and "text/html" in accept and project.get("project_type") == "frontend" and not is_subdomain_request:
         redis_client.set(f"last_active:{real_id}", time.time())
         from fastapi.responses import RedirectResponse
-        import config as _cfg
-        direct_url = f"{_cfg.HOST_URL}:{port}/{path}"
+        subdomain = project.get("subdomain", "")
+        if subdomain and _cfg.DOMAIN_NAME:
+            scheme = "https" if "443" in str(request.url) or request.headers.get("x-forwarded-proto") == "https" else "http"
+            direct_url = f"{scheme}://{subdomain}.{_cfg.DOMAIN_NAME}/{path}"
+        else:
+            direct_url = f"{_cfg.HOST_URL}:{port}/{path}"
         if request.url.query:
             direct_url += f"?{request.url.query}"
         return RedirectResponse(url=direct_url, status_code=302)
@@ -272,7 +280,8 @@ async def render_style_proxy(project_id: str, request: Request, path: str = ""):
             
             # Rewrite HTML responses: prefix absolute paths with /service/{id}
             # so /assets/index.js becomes /service/{id}/assets/index.js
-            if "text/html" in content_type:
+            # BUT skip rewriting if request is from a subdomain (paths are already correct)
+            if "text/html" in content_type and not is_subdomain_request:
                 # Decompress if needed (container might gzip even without accept-encoding)
                 raw = content
                 if content_encoding == "gzip":

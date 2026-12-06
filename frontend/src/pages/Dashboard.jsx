@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import axios from 'axios';
 import { supabase } from '../supabase';
 import { BACKEND_URL } from '../utils/constants';
@@ -15,9 +15,11 @@ import Header from '../components/dashboard/Header';
 import OverviewTab from '../components/dashboard/OverviewTab';
 import ProjectsTab from '../components/dashboard/ProjectsTab';
 import LogsTab from '../components/dashboard/LogsTab';
+import ApiTesterTab from '../components/dashboard/ApiTesterTab';
 import EnvironmentTab from '../components/dashboard/EnvironmentTab';
 import SettingsTab from '../components/dashboard/SettingsTab';
 import PlatformInfoTab from '../components/dashboard/PlatformInfoTab';
+import AiAssistantDrawer from '../components/dashboard/AiAssistantDrawer';
 import DeployModal from '../components/modals/DeployModal';
 import DeleteModal from '../components/modals/DeleteModal';
 import Toast from '../components/common/Toast';
@@ -29,13 +31,13 @@ export default function Dashboard({ session }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deployStep, setDeployStep] = useState(1);
   const [newEnvVars, setNewEnvVars] = useState([{ key: '', value: '' }]);
+  const [newBranch, setNewBranch] = useState('main');
   const [newRootDir, setNewRootDir] = useState('');
   const [newStartCmd, setNewStartCmd] = useState('');
   const [newProjectType, setNewProjectType] = useState('backend');
   
   // Selected Project State
   const [selectedProjectId, setSelectedProjectId] = useState(null);
-  const [projectName, setProjectName] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
   
   // Terminal Logs State
@@ -46,10 +48,8 @@ export default function Dashboard({ session }) {
   const isProgrammaticScroll = useRef(false);
   const selectedProjectIdRef = useRef(null);
   
-  // Settings & Env Vars State
+  // Env Vars State
   const [envVars, setEnvVars] = useState([{ key: '', value: '' }]);
-  const [rootDir, setRootDir] = useState('/');
-  const [startCmd, setStartCmd] = useState('');
 
   // Toast & Modal Feedback States
   const [toast, setToast] = useState(null);
@@ -58,9 +58,12 @@ export default function Dashboard({ session }) {
   const [isSavingEnv, setIsSavingEnv] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [copiedId, setCopiedId] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [resourceStats, setResourceStats] = useState(null);
+  const [aiStatus, setAiStatus] = useState({ enabled: false, model: null });
+  const [aiOpen, setAiOpen] = useState(false);
+  const [pendingAiPrompt, setPendingAiPrompt] = useState(null);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -94,32 +97,43 @@ export default function Dashboard({ session }) {
     return instance;
   }, [session?.access_token]);
 
+  // Fetch Env Vars
+  const fetchEnvVars = useCallback(async (projectId) => {
+    try {
+      const res = await api.get(`/projects/${projectId}/env`);
+      if (res.data.status === 'success') {
+        const envDict = res.data.data;
+        const envArray = Object.keys(envDict).map(k => ({ key: k, value: envDict[k] }));
+        if (envArray.length === 0) envArray.push({ key: '', value: '' });
+        setEnvVars(envArray);
+      }
+    } catch (err) {
+      console.error('Failed to fetch env vars:', err);
+    }
+  }, [api]);
+
   // Fetch Projects
-  // Fetch Projects
-  const fetchProjects = async (isInitial = false) => {
+  const fetchProjects = useCallback(async () => {
     try {
       const res = await api.get('/projects');
       if (res.data.status === 'success') {
         const fetched = res.data.data;
         setProjects(fetched);
         
-        // Only initialize form fields if no project is currently selected
+        // Only initialize selection if no project is currently selected
         // Use ref to avoid stale closure in polling interval
         if (!selectedProjectIdRef.current && fetched.length > 0) {
           setSelectedProjectId(fetched[0].id);
-          setProjectName(fetched[0].name || fetched[0].github_url.split('/').pop().replace('.git', ''));
-          setRootDir(fetched[0].root_directory || '/');
-          setStartCmd(fetched[0].start_command || '');
           fetchEnvVars(fetched[0].id);
         }
       }
     } catch (err) {
       console.error('Failed to fetch projects:', err);
     }
-  };
+  }, [api, fetchEnvVars]);
 
   // Fetch logs
-  const fetchLogs = async (projectId) => {
+  const fetchLogs = useCallback(async (projectId) => {
     try {
       const res = await api.get(`/projects/${projectId}/logs`);
       if (res.data.status === 'success') {
@@ -134,25 +148,10 @@ export default function Dashboard({ session }) {
     } catch (err) {
       console.error('Failed to fetch logs:', err);
     }
-  };
-
-  // Fetch Env Vars
-  const fetchEnvVars = async (projectId) => {
-    try {
-      const res = await api.get(`/projects/${projectId}/env`);
-      if (res.data.status === 'success') {
-        const envDict = res.data.data;
-        const envArray = Object.keys(envDict).map(k => ({ key: k, value: envDict[k] }));
-        if (envArray.length === 0) envArray.push({ key: '', value: '' });
-        setEnvVars(envArray);
-      }
-    } catch (err) {
-      console.error('Failed to fetch env vars:', err);
-    }
-  };
+  }, [api]);
 
   // Fetch Resource Stats
-  const fetchResources = async () => {
+  const fetchResources = useCallback(async () => {
     try {
       const res = await api.get('/system/resources');
       if (res.data.status === 'success') {
@@ -161,6 +160,23 @@ export default function Dashboard({ session }) {
     } catch (err) {
       console.error('Failed to fetch resources:', err);
     }
+  }, [api]);
+
+  // Fetch AI Status
+  const fetchAiStatus = useCallback(async () => {
+    try {
+      const res = await api.get('/ai/status');
+      if (res.data) {
+        setAiStatus(res.data);
+      }
+    } catch {
+      setAiStatus({ enabled: false, model: null });
+    }
+  }, [api]);
+
+  const openAiAssistant = (prompt = null) => {
+    setPendingAiPrompt(prompt);
+    setAiOpen(true);
   };
 
   // Keep ref in sync so polling interval doesn't use stale closure
@@ -169,15 +185,16 @@ export default function Dashboard({ session }) {
   }, [selectedProjectId]);
 
   useEffect(() => {
-    fetchProjects(true);
+    fetchProjects();
     fetchResources();
+    fetchAiStatus();
     const interval = setInterval(() => {
-      fetchProjects(false);
+      fetchProjects();
     }, 3000);
     // Refresh resource stats every 30s (separate from project polling)
     const resourceInterval = setInterval(fetchResources, 30000);
     return () => { clearInterval(interval); clearInterval(resourceInterval); };
-  }, []);
+  }, [fetchProjects, fetchResources, fetchAiStatus]);
 
   useEffect(() => {
     if (selectedProjectId) {
@@ -185,7 +202,7 @@ export default function Dashboard({ session }) {
         fetchEnvVars(selectedProjectId);
       }
     }
-  }, [selectedProjectId, activeTab]);
+  }, [selectedProjectId, activeTab, fetchEnvVars]);
 
   // WebSocket for real-time logs
   useEffect(() => {
@@ -206,7 +223,7 @@ export default function Dashboard({ session }) {
     return () => {
       if (ws) ws.close();
     };
-  }, [selectedProjectId, activeTab, session?.access_token]);
+  }, [selectedProjectId, activeTab, session?.access_token, fetchLogs]);
 
   // Auto-scroll to bottom ONLY during active real-time builds
   useEffect(() => {
@@ -239,9 +256,9 @@ export default function Dashboard({ session }) {
     
     const proj = projects.find(p => p.id === projectId);
     if (proj) {
-      setProjectName(proj.name || proj.github_url.split('/').pop().replace('.git', ''));
-      setRootDir(proj.root_directory || '/');
-      setStartCmd(proj.start_command || '');
+      if (proj.project_type === 'frontend' && activeTab === 'api-tester') {
+        setActiveTab('overview');
+      }
     }
   };
 
@@ -258,7 +275,11 @@ export default function Dashboard({ session }) {
     
     setIsSubmitting(true);
     try {
-      const payload = { github_url: githubUrl, project_type: newProjectType };
+      const payload = {
+        github_url: githubUrl,
+        project_type: newProjectType,
+        branch: newBranch.trim() || 'main'
+      };
       if (newRootDir.trim()) payload.root_directory = newRootDir.trim();
       if (newStartCmd.trim()) payload.start_command = newStartCmd.trim();
       
@@ -269,6 +290,7 @@ export default function Dashboard({ session }) {
       showToast("Project created successfully!", "success");
       
       setGithubUrl('');
+      setNewBranch('main');
       setNewRootDir('');
       setNewStartCmd('');
       setNewProjectType('backend');
@@ -285,6 +307,15 @@ export default function Dashboard({ session }) {
     }
   };
 
+  const handleScanRepo = async (repoUrl, projectType, branch) => {
+    const res = await api.post('/projects/scan-repo', {
+      github_url: repoUrl,
+      project_type: projectType,
+      branch: branch?.trim() || 'main'
+    });
+    return res.data;
+  };
+
   const handleManualDeploy = async (projectId) => {
     try {
       await api.post('/webhook/manual', { project_id: projectId });
@@ -296,6 +327,12 @@ export default function Dashboard({ session }) {
     }
   };
 
+  const handleTestEndpoint = async (projectId, payload) => {
+    const res = await api.post(`/projects/${projectId}/test-endpoint`, payload);
+    fetchProjects();
+    return res.data;
+  };
+
   const handleRestart = async (projectId) => {
     try {
       showToast("Restarting container...", "info");
@@ -305,6 +342,18 @@ export default function Dashboard({ session }) {
     } catch (err) {
       console.error(err);
       showToast("Failed to restart: " + (err.response?.data?.detail || err.message), "error");
+    }
+  };
+
+  const handleRollback = async (projectId) => {
+    try {
+      showToast("Rolling back to previous working version...", "info");
+      await api.post(`/projects/${projectId}/rollback`);
+      showToast("Rolled back to previous version!", "success");
+      fetchProjects();
+    } catch (err) {
+      console.error(err);
+      showToast("Rollback failed: " + (err.response?.data?.detail || err.message), "error");
     }
   };
 
@@ -333,6 +382,7 @@ export default function Dashboard({ session }) {
     try {
       await api.patch(`/projects/${selectedProjectId}`, {
         name: settingsData.name ? settingsData.name.trim() : undefined,
+        branch: settingsData.branch ? settingsData.branch.trim() : 'main',
         root_directory: settingsData.root_directory ? settingsData.root_directory.trim() : '/',
         start_command: settingsData.start_command ? settingsData.start_command.trim() : ''
       });
@@ -384,13 +434,6 @@ export default function Dashboard({ session }) {
     setTimeout(() => setCopiedLogs(false), 2000);
   };
 
-  const handleCopyDeploymentId = (id) => {
-    navigator.clipboard.writeText(`deploy-${id.slice(0, 8)}`);
-    setCopiedId(true);
-    setTimeout(() => setCopiedId(false), 2000);
-    showToast("Deployment Container ID copied!", "success");
-  };
-
 
   // Just use logs directly — no session splitting needed
   const displayedLogs = logs;
@@ -409,6 +452,8 @@ export default function Dashboard({ session }) {
         handleLogout={handleLogout}
         avatarUrl={avatarUrl}
         getProjectDisplayName={getProjectDisplayName}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
       {/* 2. MAIN CONTENT AREA */}
@@ -419,10 +464,12 @@ export default function Dashboard({ session }) {
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           selectedProject={selectedProject}
-          getStatusBadge={getStatusBadge}
           getProjectDisplayName={getProjectDisplayName}
           setDeployStep={setDeployStep}
           setShowModal={setShowModal}
+          onOpenAi={() => openAiAssistant(null)}
+          aiEnabled={aiStatus.enabled}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
         />
 
         {/* TAB VIEWS */}
@@ -434,9 +481,10 @@ export default function Dashboard({ session }) {
               getAppUrl={getAppUrl}
               getStatusBadge={getStatusBadge}
               handleRestart={handleRestart}
+              handleRollback={handleRollback}
               handleManualDeploy={handleManualDeploy}
-              handleCopyDeploymentId={handleCopyDeploymentId}
-              copiedId={copiedId}
+              onDiagnoseWithAi={openAiAssistant}
+              aiEnabled={aiStatus.enabled}
               user={user}
               resourceStats={resourceStats}
             />
@@ -466,6 +514,17 @@ export default function Dashboard({ session }) {
               logsContainerRef={logsContainerRef}
               handleLogsScroll={handleLogsScroll}
               getLogColor={getLogColor}
+              onDiagnoseWithAi={openAiAssistant}
+              aiEnabled={aiStatus.enabled}
+              onRefreshLogs={() => selectedProjectId && fetchLogs(selectedProjectId)}
+            />
+          )}
+
+          {activeTab === 'api-tester' && selectedProject && (
+            <ApiTesterTab
+              key={selectedProject.id}
+              selectedProject={selectedProject}
+              onTestEndpoint={handleTestEndpoint}
             />
           )}
 
@@ -506,6 +565,8 @@ export default function Dashboard({ session }) {
         setGithubUrl={setGithubUrl}
         newProjectType={newProjectType}
         setNewProjectType={setNewProjectType}
+        newBranch={newBranch}
+        setNewBranch={setNewBranch}
         repoDetails={repoDetails}
         newRootDir={newRootDir}
         setNewRootDir={setNewRootDir}
@@ -514,6 +575,7 @@ export default function Dashboard({ session }) {
         newEnvVars={newEnvVars}
         setNewEnvVars={setNewEnvVars}
         handleCreateProject={handleCreateProject}
+        onScanRepo={handleScanRepo}
         isSubmitting={isSubmitting}
         projects={projects}
       />
@@ -526,6 +588,17 @@ export default function Dashboard({ session }) {
         isDeleting={isDeleting}
         handleDeleteProject={handleDeleteProject}
         getProjectDisplayName={getProjectDisplayName}
+      />
+
+      <AiAssistantDrawer
+        isOpen={aiOpen}
+        onClose={() => { setAiOpen(false); setPendingAiPrompt(null); }}
+        selectedProject={selectedProject}
+        projects={projects}
+        api={api}
+        aiStatus={aiStatus}
+        initialPrompt={pendingAiPrompt}
+        onConsumedInitialPrompt={() => setPendingAiPrompt(null)}
       />
 
       <Toast toast={toast} setToast={setToast} />

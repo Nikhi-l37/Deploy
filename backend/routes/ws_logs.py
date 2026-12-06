@@ -3,6 +3,7 @@ import redis
 import asyncio
 import config
 from database import supabase
+from auth import get_user_id_from_supabase
 
 router = APIRouter(tags=["WebSocket Logs"])
 
@@ -17,7 +18,13 @@ async def websocket_logs(websocket: WebSocket, project_id: str, token: str = Que
             await websocket.send_text("Unauthorized")
             await websocket.close(code=1008)
             return
-    except Exception as e:
+        user_id = await get_user_id_from_supabase(user_res.user)
+        project_check = supabase.table("projects").select("user_id").eq("id", project_id).execute()
+        if not project_check.data or project_check.data[0].get("user_id") != user_id:
+            await websocket.send_text("Access denied")
+            await websocket.close(code=1008)
+            return
+    except Exception:
         await websocket.send_text("Invalid token")
         await websocket.close(code=1008)
         return

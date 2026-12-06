@@ -16,7 +16,7 @@ import webhook
 from watchdog import watchdog_task
 
 # Import modular routers
-from routes import system, projects, logs, env_vars, gateway, ws_logs
+from routes import system, projects, logs, env_vars, gateway, ws_logs, ai
 
 # ---------- FASTAPI LIFESPAN LIFECYCLE ----------
 
@@ -71,7 +71,10 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 # Session middleware
 
 
-# CORS middleware — allow any localhost/127.0.0.1 port (user apps deploy on dynamic ports)
+# Extract server hostname from HOST_URL (e.g., "http://40.192.20.166" → "40.192.20.166")
+_host_ip = config.HOST_URL.split("//")[1].split(":")[0] if "//" in config.HOST_URL else ""
+
+# CORS middleware — allow localhost (dev) + production domain + server IP + deployed user app ports
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -81,8 +84,11 @@ app.add_middleware(
         "http://127.0.0.1:3000",
         "http://localhost:8888",
         "http://127.0.0.1:8888",
+        f"https://{config.DOMAIN_NAME}",
+        f"http://{config.DOMAIN_NAME}",
+        f"http://{_host_ip}",
     ],
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_origin_regex=r"^https?://((.*\.)?" + config.DOMAIN_NAME.replace(".", r"\.") + r"|localhost|127\.0\.0\.1|" + _host_ip.replace(".", r"\.") + r")(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -96,6 +102,7 @@ app.include_router(logs.router)
 app.include_router(env_vars.router)
 app.include_router(gateway.router)
 app.include_router(ws_logs.router)
+app.include_router(ai.router)
 
 # ---------- SPA CATCH-ALL FALLBACK ----------
 # Must be LAST — catches SPA routes (e.g., /retention, /about) when user refreshes.
@@ -106,7 +113,7 @@ from fastapi.responses import RedirectResponse, JSONResponse
 import re as _re
 
 # Known API route prefixes — these should NEVER be caught by the SPA fallback
-_API_PREFIXES = ("service/", "webhook", "projects", "logs", "env-vars", "system", "api/", "docs", "openapi")
+_API_PREFIXES = ("service/", "webhook", "projects", "logs", "env-vars", "system", "api/", "ai/", "docs", "openapi")
 
 @app.api_route("/{path:path}", methods=["GET"], include_in_schema=False)
 async def spa_catch_all(path: str, request: Request):

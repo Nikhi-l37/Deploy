@@ -5,6 +5,13 @@ export const getProjectDisplayName = (proj) => {
   return proj.name || proj.github_url?.split('/').pop().replace('.git', '') || 'Project';
 };
 
+export const getProjectTypeBadge = (projectType) => {
+  if (projectType === 'frontend') {
+    return 'bg-[#8957e5]/15 text-[#bc8cff] border-[#8957e5]/40';
+  }
+  return 'bg-[#1f6feb]/15 text-[#58a6ff] border-[#1f6feb]/40';
+};
+
 export const getStatusBadge = (status) => {
   switch (status) {
     case 'RUNNING':
@@ -56,7 +63,7 @@ export const getAppUrl = (project) => {
   // Only route via subdomain if we are on a real domain with DNS configured
   if (project.subdomain && !isLocal && hostname.includes('.')) {
     const baseDomain = hostname.replace(/^www\./, '');
-    return `http://${project.subdomain}.${baseDomain}`;
+    return `${window.location.protocol}//${project.subdomain}.${baseDomain}`;
   }
   
   // On localhost/IP: route through the service proxy for auto-wake support

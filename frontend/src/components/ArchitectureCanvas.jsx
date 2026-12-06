@@ -2,14 +2,14 @@ import React, { useState } from 'react';
 import { 
   Activity, Globe, Database, Lock, Plus, Minus, 
   Maximize2, RefreshCw, Grid, Cloud, FileCode, 
-  Terminal, ArrowUp, Network, Server, Zap, Shield 
+  Terminal, Server, Zap, Shield 
 } from 'lucide-react';
 
 // =========================================================================
 // HIGH-PRECISION OFFICIAL BRAND VECTOR LOGOS
 // =========================================================================
 
-export const BrandLogos = {
+const BrandLogos = {
   Docker: () => (
     <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none">
       <path d="M2 13.5c0-1.5 1-2.5 2.5-2.5H6v2H4.5c-.3 0-.5.2-.5.5v1c0 .3.2.5.5.5H8v2H4.5C3 17 2 15.5 2 13.5z" fill="#2496ED"/>
