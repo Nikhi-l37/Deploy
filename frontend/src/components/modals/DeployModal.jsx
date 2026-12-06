@@ -239,13 +239,16 @@ export default function DeployModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-[#010409]/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all duration-200 animate-fade-in">
+    <div
+      className="fixed inset-0 bg-[#010409]/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 transition-all duration-200 animate-fade-in"
+      onClick={handleClose}
+    >
       <div 
-        className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-2xl overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.8),0_16px_32px_rgba(1,4,9,0.85)] flex flex-col"
+        className="bg-[#161b22] border border-[#30363d] rounded-xl w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.8),0_16px_32px_rgba(1,4,9,0.85)] flex flex-col"
         onClick={e => e.stopPropagation()}
       >
         {/* Modal Header */}
-        <div className="px-6 py-4 bg-[#161b22] border-b border-[#30363d] flex items-center justify-between">
+        <div className="px-6 py-4 bg-[#161b22] border-b border-[#30363d] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-md bg-[#238636]/15 border border-[#238636]/40 flex items-center justify-center">
               <Activity className="w-4.5 h-4.5 text-[#3fb950]" />
@@ -274,8 +277,8 @@ export default function DeployModal({
         
         {/* Modal Step 1 */}
         {deployStep === 1 ? (
-          <div>
-            <div className="p-6 bg-[#0d1117] space-y-4 min-h-[400px]">
+          <div className="flex flex-col flex-1 min-h-0">
+            <div className="p-6 bg-[#0d1117] space-y-4 flex-1 overflow-y-auto">
               <div className="space-y-2">
                 <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
                   <Code className="w-4 h-4 text-[#58a6ff]" /> GitHub Repository URL
@@ -467,7 +470,7 @@ export default function DeployModal({
               </div>
             </div>
 
-            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-end gap-3">
+            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-end gap-3 shrink-0">
               <button 
                 type="button" 
                 onClick={handleClose} 
@@ -491,8 +494,8 @@ export default function DeployModal({
           </div>
         ) : (
           /* Modal Step 2 — Single service (backend or frontend) */
-          <form onSubmit={handleCreateProject}>
-            <div className="p-6 bg-[#0d1117] space-y-4 min-h-[400px] max-h-[60vh] overflow-y-auto">
+          <form onSubmit={handleCreateProject} className="flex flex-col flex-1 min-h-0">
+            <div className="p-6 bg-[#0d1117] space-y-4 flex-1 overflow-y-auto">
               {repoDetails && (
                 <div className="p-3 rounded-lg bg-[#161b22] border border-[#30363d] flex items-center justify-between shadow-sm animate-fade-in">
                   <div className="flex items-center gap-2.5">
@@ -594,7 +597,7 @@ export default function DeployModal({
               </div>
             </div>
 
-            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-between items-center">
+            <div className="px-6 py-4 bg-[#161b22] border-t border-[#30363d] flex justify-between items-center shrink-0">
               <button 
                 type="button" 
                 onClick={() => setDeployStep(1)} 
