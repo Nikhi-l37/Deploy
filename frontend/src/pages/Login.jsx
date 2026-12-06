@@ -101,16 +101,8 @@ export default function Login() {
       {/* 1. TOP NAVIGATION BAR (Elevated Layer) */}
       <header className="sticky top-0 z-40 w-full bg-[#161b22] border-b border-[#30363d] px-4 sm:px-8 py-3">
         <div className="max-w-6xl mx-auto flex items-center justify-between">
-          {/* Logo & Badge */}
-          <div className="flex items-center gap-2.5 select-none">
-            <DeployatLogo className="w-8 h-8" />
-            <div className="flex items-center gap-2">
-              <span className="text-base font-semibold text-[#f0f6fc] tracking-tight">Deployat</span>
-              <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-full bg-[#0d1117] text-[#8b949e] border border-[#30363d]">
-                PaaS
-              </span>
-            </div>
-          </div>
+          {/* Brand Wordmark */}
+          <DeployatLogo />
 
           {/* Right Action */}
           <div className="flex items-center gap-3">

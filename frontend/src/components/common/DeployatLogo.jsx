@@ -1,25 +1,28 @@
 import React from 'react';
 
-export default function DeployatLogo({ className = "w-8 h-8" }) {
+export default function DeployatLogo({ className = "" }) {
   return (
-    <div
-      className={`${className} rounded-lg bg-gradient-to-br from-[#2ea043] via-[#238636] to-[#196c2e] border border-[#3fb950]/40 flex items-center justify-center shrink-0 shadow-[0_2px_10px_rgba(35,134,54,0.35)] transition-transform hover:scale-105`}
-    >
-      <svg className="w-[70%] h-[70%]" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-        {/* Stylized container dock base */}
-        <path
-          d="M4.5 15.5L12 19.5L19.5 15.5"
-          stroke="#a7f3d0"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        {/* Upward deploy arrow / launch spire */}
-        <path
-          d="M12 4L6.5 12.2H10.2V15.5H13.8V12.2H17.5L12 4Z"
-          fill="#ffffff"
-        />
-      </svg>
+    <div className={`inline-flex flex-col items-stretch select-none ${className}`}>
+      <span className="text-xl font-extrabold text-[#f0f6fc] tracking-tight leading-none">
+        Deployat
+      </span>
+      <div className="flex items-center w-full mt-1">
+        <span className="flex-1 h-[2.5px] rounded-l-full bg-gradient-to-r from-[#238636] to-[#3fb950]" />
+        <svg
+          className="w-2.5 h-2.5 -ml-1 shrink-0 text-[#3fb950]"
+          viewBox="0 0 10 10"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M2 1.5L8 5L2 8.5"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
     </div>
   );
 }

@@ -28,7 +28,7 @@ export default function Header({
         )}
         {activeTab === 'projects' ? (
           <div className="flex items-center gap-2 font-mono text-sm">
-            <span className="font-bold text-[#f0f6fc] text-base">All Projects</span>
+            <span className="font-bold text-[#f0f6fc] text-base">Projects</span>
           </div>
         ) : selectedProject ? (
           <div className="flex items-center gap-2 font-mono text-sm min-w-0">
