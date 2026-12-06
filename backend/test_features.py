@@ -223,5 +223,38 @@ class TestBuilderHelpers(unittest.TestCase):
                 self.assertEqual(p3, "3000")
 
 
+class TestGitUtilsAndSystemMetrics(unittest.TestCase):
+    def test_sanitize_branch_name_and_matching(self):
+        from git_utils import sanitize_branch_name, branch_matches_project
+
+        self.assertEqual(sanitize_branch_name(None), "main")
+        self.assertEqual(sanitize_branch_name("  dev2 "), "dev2")
+        self.assertEqual(sanitize_branch_name("release/v1.0"), "release/v1.0")
+        for bad in ("-upload-pack=evil", "../main", "feat//branch", "bad branch", "foo.lock"):
+            with self.assertRaises(ValueError):
+                sanitize_branch_name(bad)
+
+        self.assertTrue(branch_matches_project("main", None))
+        self.assertTrue(branch_matches_project("dev2", "dev2"))
+        self.assertFalse(branch_matches_project("main", "dev2"))
+
+    def test_compute_cpu_percent(self):
+        mock_docker_mod = MagicMock()
+        mock_config_mod = MagicMock()
+        mock_config_mod.CONTAINER_MEM_LIMIT_BACKEND = "512m"
+        mock_config_mod.CONTAINER_MEM_LIMIT_FRONTEND = "128m"
+        mock_config_mod.MAX_APPS_PER_USER = 5
+        with patch.dict(sys.modules, {"docker": mock_docker_mod, "config": mock_config_mod}):
+            import routes.system as sys_routes
+
+            sample_stats = {
+                "cpu_stats": {"cpu_usage": {"total_usage": 200_000_000}, "system_cpu_usage": 1_000_000_000, "online_cpus": 2},
+                "precpu_stats": {"cpu_usage": {"total_usage": 100_000_000}, "system_cpu_usage": 500_000_000},
+            }
+            # (100M / 500M) * 2 * 100 = 40.0%
+            self.assertEqual(sys_routes._compute_cpu_percent(sample_stats), 40.0)
+            self.assertEqual(sys_routes._compute_cpu_percent({}), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

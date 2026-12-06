@@ -15,6 +15,8 @@ export default function DeployModal({
   setGithubUrl,
   newProjectType,
   setNewProjectType,
+  newBranch = 'main',
+  setNewBranch,
   repoDetails,
   newRootDir,
   setNewRootDir,
@@ -76,7 +78,7 @@ export default function DeployModal({
     setScanError(null);
     setScanResult(null);
     try {
-      const data = await onScanRepo(githubUrl, newProjectType);
+      const data = await onScanRepo(githubUrl, newProjectType, newBranch);
       if (data?.has_issues && data.findings?.length > 0) {
         setScanResult(data);
       } else {
@@ -318,6 +320,27 @@ export default function DeployModal({
                 )}
               </div>
 
+              {/* Git Branch */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
+                    <GitBranch className="w-4 h-4 text-[#3fb950]" /> Branch
+                  </label>
+                  <span className="text-[11px] text-[#8b949e]">Default: main</span>
+                </div>
+                <input
+                  type="text"
+                  placeholder="main"
+                  value={newBranch}
+                  onChange={(e) => {
+                    setNewBranch?.(e.target.value);
+                    setScanResult(null);
+                    setScanError(null);
+                  }}
+                  className="input-field font-mono text-sm py-2 px-3.5"
+                />
+              </div>
+
               {/* Project Type Selector */}
               <div className="space-y-2.5">
                 <label className="text-sm font-semibold text-[#f0f6fc] flex items-center gap-2">
@@ -509,9 +532,14 @@ export default function DeployModal({
                       </div>
                     </div>
                   </div>
-                  <span className="text-[10px] uppercase font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#21262d] text-[#58a6ff] border border-[#30363d]">
-                    {newProjectType}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#0d1117] text-[#3fb950] border border-[#30363d] inline-flex items-center gap-1">
+                      <GitBranch className="w-3 h-3" /> {newBranch.trim() || 'main'}
+                    </span>
+                    <span className="text-[10px] uppercase font-mono font-bold px-2.5 py-0.5 rounded-full bg-[#21262d] text-[#58a6ff] border border-[#30363d]">
+                      {newProjectType}
+                    </span>
+                  </div>
                 </div>
               )}
 

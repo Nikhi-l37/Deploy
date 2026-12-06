@@ -22,6 +22,7 @@ import config
 from database import supabase
 from auth import get_current_user, get_user_id_from_supabase
 from secret_scanner import scan_repo
+from git_utils import sanitize_branch_name
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
 redis_client = redis.Redis.from_url(config.REDIS_URL, decode_responses=True)
@@ -33,12 +34,14 @@ _GITHUB_URL_RE = re.compile(r"^https?://(www\.)?github\.com/([A-Za-z0-9_.-]+)/([
 class RepoScanRequest(BaseModel):
     github_url: str
     project_type: Optional[str] = "backend"
+    branch: Optional[str] = None
 
 
 class ProjectSettingsUpdate(BaseModel):
     name: Optional[str] = None
     root_directory: Optional[str] = None
     start_command: Optional[str] = None
+    branch: Optional[str] = None
 
 
 class EndpointTestRequest(BaseModel):
@@ -53,20 +56,42 @@ def _force_remove_readonly(func, path, excinfo):
     func(path)
 
 
-def _scan_github_repo_sync(github_url: str, project_type: str | None) -> dict:
+def _scan_github_repo_sync(github_url: str, project_type: str | None, branch: str | None = None) -> dict:
     """Shallow-clones a public GitHub repo into a temp directory, scans for secrets, and cleans up."""
     tmp_dir = tempfile.mkdtemp(prefix="deployly_scan_")
     try:
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        clone_cmd = ["git", "clone", "--depth", "1"]
+        if branch:
+            clone_cmd.extend(["-b", branch])
+        clone_cmd.extend(["--", github_url, tmp_dir])
+
         res = subprocess.run(
-            ["git", "clone", "--depth", "1", "--", github_url, tmp_dir],
+            clone_cmd,
             capture_output=True,
             text=True,
             timeout=45,
             env=env,
         )
+        # If user kept default "main" on a legacy "master" repo, fall back to remote HEAD once
+        if res.returncode != 0 and branch == "main":
+            if os.path.exists(tmp_dir):
+                shutil.rmtree(tmp_dir, onerror=_force_remove_readonly)
+            os.makedirs(tmp_dir, exist_ok=True)
+            res = subprocess.run(
+                ["git", "clone", "--depth", "1", "--", github_url, tmp_dir],
+                capture_output=True,
+                text=True,
+                timeout=45,
+                env=env,
+            )
         if res.returncode != 0:
             err = (res.stderr or "").strip()
+            if "remote branch" in err.lower() and branch:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Branch '{branch}' was not found in this repository.",
+                )
             if "not found" in err.lower() or "could not read username" in err.lower() or "repository" in err.lower():
                 raise HTTPException(
                     status_code=400,
@@ -93,6 +118,14 @@ async def scan_repository_secrets(payload: RepoScanRequest, request: Request):
     if not match:
         raise HTTPException(status_code=400, detail="Please provide a valid public GitHub repository URL.")
 
+    # Validate optional branch name
+    clean_branch = None
+    if payload.branch and payload.branch.strip():
+        try:
+            clean_branch = sanitize_branch_name(payload.branch)
+        except ValueError as branch_err:
+            raise HTTPException(status_code=400, detail=str(branch_err))
+
     # Normalize to clean https URL
     clean_url = f"https://github.com/{match.group(2)}/{match.group(3)}"
 
@@ -108,7 +141,7 @@ async def scan_repository_secrets(payload: RepoScanRequest, request: Request):
     except Exception:
         pass
 
-    result = await asyncio.to_thread(_scan_github_repo_sync, clean_url, payload.project_type)
+    result = await asyncio.to_thread(_scan_github_repo_sync, clean_url, payload.project_type, clean_branch)
     return {"status": "success", **result}
 
 @router.get("")
@@ -146,6 +179,11 @@ async def update_project_settings(project_id: str, payload: ProjectSettingsUpdat
             update_data["root_directory"] = payload.root_directory.strip() or "/"
         if payload.start_command is not None:
             update_data["start_command"] = payload.start_command.strip()
+        if payload.branch is not None:
+            try:
+                update_data["branch"] = sanitize_branch_name(payload.branch, default="main")
+            except ValueError as branch_err:
+                raise HTTPException(status_code=400, detail=str(branch_err))
             
         if update_data:
             supabase.table("projects").update(update_data).eq("id", project_id).execute()

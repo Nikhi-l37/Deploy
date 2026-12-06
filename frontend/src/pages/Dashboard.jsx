@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import axios from 'axios';
 import { supabase } from '../supabase';
 import { BACKEND_URL } from '../utils/constants';
@@ -31,13 +31,13 @@ export default function Dashboard({ session }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deployStep, setDeployStep] = useState(1);
   const [newEnvVars, setNewEnvVars] = useState([{ key: '', value: '' }]);
+  const [newBranch, setNewBranch] = useState('main');
   const [newRootDir, setNewRootDir] = useState('');
   const [newStartCmd, setNewStartCmd] = useState('');
   const [newProjectType, setNewProjectType] = useState('backend');
   
   // Selected Project State
   const [selectedProjectId, setSelectedProjectId] = useState(null);
-  const [projectName, setProjectName] = useState('');
   const [activeTab, setActiveTab] = useState('overview');
   
   // Terminal Logs State
@@ -48,10 +48,8 @@ export default function Dashboard({ session }) {
   const isProgrammaticScroll = useRef(false);
   const selectedProjectIdRef = useRef(null);
   
-  // Settings & Env Vars State
+  // Env Vars State
   const [envVars, setEnvVars] = useState([{ key: '', value: '' }]);
-  const [rootDir, setRootDir] = useState('/');
-  const [startCmd, setStartCmd] = useState('');
 
   // Toast & Modal Feedback States
   const [toast, setToast] = useState(null);
@@ -60,7 +58,6 @@ export default function Dashboard({ session }) {
   const [isSavingEnv, setIsSavingEnv] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
-  const [copiedId, setCopiedId] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
   const [resourceStats, setResourceStats] = useState(null);
   const [aiStatus, setAiStatus] = useState({ enabled: false, model: null });
@@ -100,32 +97,43 @@ export default function Dashboard({ session }) {
     return instance;
   }, [session?.access_token]);
 
+  // Fetch Env Vars
+  const fetchEnvVars = useCallback(async (projectId) => {
+    try {
+      const res = await api.get(`/projects/${projectId}/env`);
+      if (res.data.status === 'success') {
+        const envDict = res.data.data;
+        const envArray = Object.keys(envDict).map(k => ({ key: k, value: envDict[k] }));
+        if (envArray.length === 0) envArray.push({ key: '', value: '' });
+        setEnvVars(envArray);
+      }
+    } catch (err) {
+      console.error('Failed to fetch env vars:', err);
+    }
+  }, [api]);
+
   // Fetch Projects
-  // Fetch Projects
-  const fetchProjects = async (isInitial = false) => {
+  const fetchProjects = useCallback(async () => {
     try {
       const res = await api.get('/projects');
       if (res.data.status === 'success') {
         const fetched = res.data.data;
         setProjects(fetched);
         
-        // Only initialize form fields if no project is currently selected
+        // Only initialize selection if no project is currently selected
         // Use ref to avoid stale closure in polling interval
         if (!selectedProjectIdRef.current && fetched.length > 0) {
           setSelectedProjectId(fetched[0].id);
-          setProjectName(fetched[0].name || fetched[0].github_url.split('/').pop().replace('.git', ''));
-          setRootDir(fetched[0].root_directory || '/');
-          setStartCmd(fetched[0].start_command || '');
           fetchEnvVars(fetched[0].id);
         }
       }
     } catch (err) {
       console.error('Failed to fetch projects:', err);
     }
-  };
+  }, [api, fetchEnvVars]);
 
   // Fetch logs
-  const fetchLogs = async (projectId) => {
+  const fetchLogs = useCallback(async (projectId) => {
     try {
       const res = await api.get(`/projects/${projectId}/logs`);
       if (res.data.status === 'success') {
@@ -140,25 +148,10 @@ export default function Dashboard({ session }) {
     } catch (err) {
       console.error('Failed to fetch logs:', err);
     }
-  };
-
-  // Fetch Env Vars
-  const fetchEnvVars = async (projectId) => {
-    try {
-      const res = await api.get(`/projects/${projectId}/env`);
-      if (res.data.status === 'success') {
-        const envDict = res.data.data;
-        const envArray = Object.keys(envDict).map(k => ({ key: k, value: envDict[k] }));
-        if (envArray.length === 0) envArray.push({ key: '', value: '' });
-        setEnvVars(envArray);
-      }
-    } catch (err) {
-      console.error('Failed to fetch env vars:', err);
-    }
-  };
+  }, [api]);
 
   // Fetch Resource Stats
-  const fetchResources = async () => {
+  const fetchResources = useCallback(async () => {
     try {
       const res = await api.get('/system/resources');
       if (res.data.status === 'success') {
@@ -167,10 +160,10 @@ export default function Dashboard({ session }) {
     } catch (err) {
       console.error('Failed to fetch resources:', err);
     }
-  };
+  }, [api]);
 
   // Fetch AI Status
-  const fetchAiStatus = async () => {
+  const fetchAiStatus = useCallback(async () => {
     try {
       const res = await api.get('/ai/status');
       if (res.data) {
@@ -179,7 +172,7 @@ export default function Dashboard({ session }) {
     } catch {
       setAiStatus({ enabled: false, model: null });
     }
-  };
+  }, [api]);
 
   const openAiAssistant = (prompt = null) => {
     setPendingAiPrompt(prompt);
@@ -192,16 +185,16 @@ export default function Dashboard({ session }) {
   }, [selectedProjectId]);
 
   useEffect(() => {
-    fetchProjects(true);
+    fetchProjects();
     fetchResources();
     fetchAiStatus();
     const interval = setInterval(() => {
-      fetchProjects(false);
+      fetchProjects();
     }, 3000);
     // Refresh resource stats every 30s (separate from project polling)
     const resourceInterval = setInterval(fetchResources, 30000);
     return () => { clearInterval(interval); clearInterval(resourceInterval); };
-  }, []);
+  }, [fetchProjects, fetchResources, fetchAiStatus]);
 
   useEffect(() => {
     if (selectedProjectId) {
@@ -209,7 +202,7 @@ export default function Dashboard({ session }) {
         fetchEnvVars(selectedProjectId);
       }
     }
-  }, [selectedProjectId, activeTab]);
+  }, [selectedProjectId, activeTab, fetchEnvVars]);
 
   // WebSocket for real-time logs
   useEffect(() => {
@@ -230,7 +223,7 @@ export default function Dashboard({ session }) {
     return () => {
       if (ws) ws.close();
     };
-  }, [selectedProjectId, activeTab, session?.access_token]);
+  }, [selectedProjectId, activeTab, session?.access_token, fetchLogs]);
 
   // Auto-scroll to bottom ONLY during active real-time builds
   useEffect(() => {
@@ -263,9 +256,6 @@ export default function Dashboard({ session }) {
     
     const proj = projects.find(p => p.id === projectId);
     if (proj) {
-      setProjectName(proj.name || proj.github_url.split('/').pop().replace('.git', ''));
-      setRootDir(proj.root_directory || '/');
-      setStartCmd(proj.start_command || '');
       if (proj.project_type === 'frontend' && activeTab === 'api-tester') {
         setActiveTab('overview');
       }
@@ -285,7 +275,11 @@ export default function Dashboard({ session }) {
     
     setIsSubmitting(true);
     try {
-      const payload = { github_url: githubUrl, project_type: newProjectType };
+      const payload = {
+        github_url: githubUrl,
+        project_type: newProjectType,
+        branch: newBranch.trim() || 'main'
+      };
       if (newRootDir.trim()) payload.root_directory = newRootDir.trim();
       if (newStartCmd.trim()) payload.start_command = newStartCmd.trim();
       
@@ -296,6 +290,7 @@ export default function Dashboard({ session }) {
       showToast("Project created successfully!", "success");
       
       setGithubUrl('');
+      setNewBranch('main');
       setNewRootDir('');
       setNewStartCmd('');
       setNewProjectType('backend');
@@ -312,10 +307,11 @@ export default function Dashboard({ session }) {
     }
   };
 
-  const handleScanRepo = async (repoUrl, projectType) => {
+  const handleScanRepo = async (repoUrl, projectType, branch) => {
     const res = await api.post('/projects/scan-repo', {
       github_url: repoUrl,
-      project_type: projectType
+      project_type: projectType,
+      branch: branch?.trim() || 'main'
     });
     return res.data;
   };
@@ -386,6 +382,7 @@ export default function Dashboard({ session }) {
     try {
       await api.patch(`/projects/${selectedProjectId}`, {
         name: settingsData.name ? settingsData.name.trim() : undefined,
+        branch: settingsData.branch ? settingsData.branch.trim() : 'main',
         root_directory: settingsData.root_directory ? settingsData.root_directory.trim() : '/',
         start_command: settingsData.start_command ? settingsData.start_command.trim() : ''
       });
@@ -435,13 +432,6 @@ export default function Dashboard({ session }) {
     setCopiedLogs(true);
     showToast("Logs copied to clipboard!", "success");
     setTimeout(() => setCopiedLogs(false), 2000);
-  };
-
-  const handleCopyDeploymentId = (id) => {
-    navigator.clipboard.writeText(`deploy-${id.slice(0, 8)}`);
-    setCopiedId(true);
-    setTimeout(() => setCopiedId(false), 2000);
-    showToast("Deployment Container ID copied!", "success");
   };
 
 
@@ -526,6 +516,7 @@ export default function Dashboard({ session }) {
               getLogColor={getLogColor}
               onDiagnoseWithAi={openAiAssistant}
               aiEnabled={aiStatus.enabled}
+              onRefreshLogs={() => selectedProjectId && fetchLogs(selectedProjectId)}
             />
           )}
 
@@ -574,6 +565,8 @@ export default function Dashboard({ session }) {
         setGithubUrl={setGithubUrl}
         newProjectType={newProjectType}
         setNewProjectType={setNewProjectType}
+        newBranch={newBranch}
+        setNewBranch={setNewBranch}
         repoDetails={repoDetails}
         newRootDir={newRootDir}
         setNewRootDir={setNewRootDir}

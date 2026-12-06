@@ -195,6 +195,8 @@ export default function OverviewTab({
               const memLimit = (selectedProject?.project_type === 'frontend' ? resourceStats?.mem_limit_frontend_mb : resourceStats?.mem_limit_backend_mb) || 512;
               const memUsage = stats?.mem_usage_mb || 0;
               const memPercent = memLimit > 0 ? Math.min(100, Math.round((memUsage / memLimit) * 100)) : 0;
+              const cpuPercent = stats?.cpu_percent ?? 0;
+              const imageSizeMb = stats?.image_size_mb || 0;
               return (
                 <div className="space-y-1.5">
                   <div className="font-mono text-sm font-semibold text-[#f0f6fc] flex items-center gap-1.5">
@@ -214,6 +216,20 @@ export default function OverviewTab({
                       <div className="text-[10px] text-[#8b949e] font-mono">
                         {memUsage} / {memLimit} MB ({memPercent}%)
                       </div>
+                    </div>
+                  )}
+                  {(isRunning || imageSizeMb > 0) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] font-mono text-[#8b949e]">
+                      {isRunning && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#0d1117] border border-[#30363d] text-[#c9d1d9]">
+                          CPU: {cpuPercent}%
+                        </span>
+                      )}
+                      {imageSizeMb > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#0d1117] border border-[#30363d] text-[#c9d1d9]">
+                          Image: {imageSizeMb} MB
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

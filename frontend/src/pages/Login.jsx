@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '../supabase';
 import { 
-  Activity, Zap, Globe, ArrowRight, Layers, Lock, ChevronDown, RefreshCw
+  Zap, ArrowRight, Layers, Lock, ChevronDown, RefreshCw
 } from 'lucide-react';
 import DeployatLogo from '../components/common/DeployatLogo';
 import ArchitectureCanvas from '../components/ArchitectureCanvas';

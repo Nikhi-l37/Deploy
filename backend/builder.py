@@ -18,6 +18,7 @@ from detectors import detect_language, detect_framework
 from dockerfile_gen import generate_dockerfile
 from secret_scanner import scan_repo
 from route_scanner import scan_routes
+from git_utils import sanitize_branch_name
 
 shutdown_event = threading.Event()
 
@@ -420,7 +421,10 @@ def run_pipeline(project_id: str):
             shutil.rmtree(repo_path, onerror=force_remove_readonly)
             
         push_log(project_id, "Cloning repository...")
-        branch = project.get("branch") or "main"
+        try:
+            branch = sanitize_branch_name(project.get("branch"), default="main")
+        except ValueError:
+            branch = "main"
         git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
         result = subprocess.run(["git", "clone", "--depth", "1", "-b", branch, "--", github_url, repo_path], capture_output=True, text=True, timeout=300, env=git_env)
         if result.returncode != 0:

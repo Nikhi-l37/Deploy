@@ -44,6 +44,28 @@ docker_client = docker.from_env()
 _resource_cache = {"data": [], "timestamp": 0}
 _cache_lock = threading.Lock()
 
+def _compute_cpu_percent(stats: dict) -> float:
+    """Calculate container CPU percentage from a Docker stats snapshot."""
+    try:
+        cpu_stats = stats.get("cpu_stats", {}) or {}
+        precpu_stats = stats.get("precpu_stats", {}) or {}
+        cpu_delta = float(cpu_stats.get("cpu_usage", {}).get("total_usage", 0)) - float(
+            precpu_stats.get("cpu_usage", {}).get("total_usage", 0)
+        )
+        system_delta = float(cpu_stats.get("system_cpu_usage", 0)) - float(
+            precpu_stats.get("system_cpu_usage", 0)
+        )
+        if system_delta <= 0 or cpu_delta < 0:
+            return 0.0
+        online_cpus = cpu_stats.get("online_cpus")
+        if not online_cpus:
+            percpu = cpu_stats.get("cpu_usage", {}).get("percpu_usage") or []
+            online_cpus = len(percpu) or 1
+        return round((cpu_delta / system_delta) * float(online_cpus) * 100.0, 1)
+    except Exception:
+        return 0.0
+
+
 def _refresh_resource_cache():
     """Refresh container resource stats. Runs outside the lock to avoid deadlock."""
     try:
@@ -55,9 +77,11 @@ def _refresh_resource_cache():
                     s = c.stats(stream=False)
                     mem_usage = s.get("memory_stats", {}).get("usage", 0)
                     mem_limit = s.get("memory_stats", {}).get("limit", 0)
+                    cpu_percent = _compute_cpu_percent(s)
                 else:
                     mem_usage = 0
                     mem_limit = 0
+                    cpu_percent = 0.0
                 
                 image_size = 0
                 try:
@@ -70,6 +94,7 @@ def _refresh_resource_cache():
                     "status": c.status,
                     "mem_usage_mb": round(mem_usage / 1024 / 1024, 1),
                     "mem_limit_mb": round(mem_limit / 1024 / 1024, 1) if mem_limit else int(config.CONTAINER_MEM_LIMIT_BACKEND.replace('m', '').replace('g', '')),
+                    "cpu_percent": cpu_percent,
                     "image_size_mb": round(image_size / 1024 / 1024, 1),
                 })
             except Exception:
