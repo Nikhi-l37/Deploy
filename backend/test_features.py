@@ -90,12 +90,29 @@ class TestSecretScanner(unittest.TestCase):
 
 
 class TestRouteScanner(unittest.TestCase):
-    def test_scans_express_fastapi_flask_and_go_routes(self):
+    def test_scans_express_mounts_ignores_comments_and_handles_python_go(self):
         with tempfile.TemporaryDirectory() as tmp:
-            with open(os.path.join(tmp, "server.js"), "w") as f:
+            with open(os.path.join(tmp, "index.js"), "w") as f:
                 f.write(
-                    "app.get('/health', (req, res) => {});\n"
-                    "router.post('/api/login', loginHandler);\n"
+                    "const searchRoutes = require('./search');\n"
+                    "app.get('/api/health', (req, res) => {});\n"
+                    "app.use('/api/sellers', require('./auth'));\n"
+                    "app.use('/api/search', searchRoutes);\n"
+                )
+            with open(os.path.join(tmp, "auth.js"), "w") as f:
+                f.write("router.post('/login', loginHandler);\n")
+            with open(os.path.join(tmp, "search.js"), "w") as f:
+                f.write(
+                    "router.get('/', searchAll);\n"
+                    "router.get('/shops', searchShops);\n"
+                )
+            with open(os.path.join(tmp, "errorHandler.js"), "w") as f:
+                f.write(
+                    "/**\n"
+                    " * Usage:\n"
+                    " * router.get('/path', asyncHandler(...));\n"
+                    " */\n"
+                    "// router.post('/commented-out', fn);\n"
                 )
             with open(os.path.join(tmp, "routes.py"), "w") as f:
                 f.write(
@@ -117,8 +134,13 @@ class TestRouteScanner(unittest.TestCase):
 
             routes = scan_routes(tmp)
             pairs = {(r["method"], r["path"]) for r in routes}
-            self.assertIn(("GET", "/health"), pairs)
-            self.assertIn(("POST", "/api/login"), pairs)
+            self.assertIn(("GET", "/api/health"), pairs)
+            self.assertIn(("POST", "/api/sellers/login"), pairs)
+            self.assertIn(("GET", "/api/search"), pairs)
+            self.assertIn(("GET", "/api/search/shops"), pairs)
+            self.assertNotIn(("GET", "/path"), pairs)
+            self.assertNotIn(("POST", "/commented-out"), pairs)
+            self.assertNotIn(("POST", "/login"), pairs)
             self.assertIn(("GET", "/v1/items"), pairs)
             self.assertIn(("GET", "/status"), pairs)
             self.assertIn(("POST", "/status"), pairs)

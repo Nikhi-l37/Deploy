@@ -166,6 +166,13 @@ export default function ApiTesterTab({ selectedProject, onTestEndpoint }) {
           </div>
         )}
 
+        {(/\/:[A-Za-z0-9_]+|\/\{[^}]+\}/.test(path)) && (
+          <div className="text-xs text-[#58a6ff] flex items-center gap-2 bg-[#1f6feb]/10 border border-[#1f6feb]/30 rounded-md px-3 py-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>This route has a placeholder parameter (like <code className="bg-[#0d1117] px-1 rounded">:id</code>). Replace it with a real ID in the URL bar before clicking Send.</span>
+          </div>
+        )}
+
         {/* Optional Headers */}
         <div>
           <button
