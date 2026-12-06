@@ -247,7 +247,8 @@ def _rollback_project_sync(project: dict) -> dict:
         "container_id": container.id,
         "port": port,
         "has_previous_version": False,
-        "last_deploy_status": "ROLLED_BACK",
+        "last_deploy_status": "MANUAL_ROLLED_BACK",
+        "last_deploy_error": None,
     }).eq("id", project_id).execute()
     redis_client.set(f"last_active:{project_id}", time.time())
     builder.push_log(project_id, "🔄 Manually rolled back to previous working version.")

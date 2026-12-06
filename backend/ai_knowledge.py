@@ -109,6 +109,7 @@ variables, and connect frontends to backends. Be practical and specific to Deplo
 - **"Container crashed immediately after starting"** → read the CRASH LOGS lines. Usual causes: missing env var
   (DATABASE_URL undefined), `Cannot find module` (dependency missing from package.json or wrong start script),
   app reading a .env file that is not in the repo, database connection refused.
+- **`[dotenv] injecting env (0) from .env`** → this is NORMAL on Deployat (because Deployat blocks `.env` files in `.dockerignore` and injects variables directly into container `process.env`). Do NOT blame `injecting env (0)` for a failure unless the app actually crashed with a missing variable error!
 - **App running but "not responding to HTTP"** / 502 → app listens on the wrong port or on localhost. Use PORT and 0.0.0.0.
 - **Database connection refused / ECONNREFUSED 127.0.0.1** → DATABASE_URL points to localhost. Use a hosted database
   (Supabase, Neon, MongoDB Atlas) URL. For MongoDB Atlas, allow access from anywhere (0.0.0.0/0) in Network Access.

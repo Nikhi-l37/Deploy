@@ -191,13 +191,25 @@ export default function OverviewTab({
       </div>
 
       {/* 1.5 ROLLBACK / KEPT PREVIOUS VERSION / FAILED BANNER */}
-      {(selectedProject.status === 'FAILED' || selectedProject.last_deploy_status === 'ROLLED_BACK' || selectedProject.last_deploy_status === 'FAILED_KEPT_PREVIOUS') && (
-        <div className="bg-[#d29922]/10 border border-[#d29922]/40 rounded-xl p-4 flex flex-wrap items-start justify-between gap-3 shadow-sm">
+      {(selectedProject.status === 'FAILED' || selectedProject.last_deploy_status === 'ROLLED_BACK' || selectedProject.last_deploy_status === 'FAILED_KEPT_PREVIOUS' || selectedProject.last_deploy_status === 'MANUAL_ROLLED_BACK') && (
+        <div className={`rounded-xl p-4 flex flex-wrap items-start justify-between gap-3 shadow-sm border ${
+          selectedProject.last_deploy_status === 'MANUAL_ROLLED_BACK'
+            ? 'bg-[#1f6feb]/10 border-[#1f6feb]/40'
+            : 'bg-[#d29922]/10 border-[#d29922]/40'
+        }`}>
           <div className="flex items-start gap-3 flex-1 min-w-0">
-            <AlertTriangle className="w-5 h-5 text-[#d29922] shrink-0 mt-0.5" />
+            {selectedProject.last_deploy_status === 'MANUAL_ROLLED_BACK' ? (
+              <History className="w-5 h-5 text-[#58a6ff] shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-[#d29922] shrink-0 mt-0.5" />
+            )}
             <div className="space-y-1 flex-1 min-w-0">
-              <div className="text-xs font-bold text-[#d29922]">
-                {selectedProject.last_deploy_status === 'FAILED_KEPT_PREVIOUS'
+              <div className={`text-xs font-bold ${
+                selectedProject.last_deploy_status === 'MANUAL_ROLLED_BACK' ? 'text-[#58a6ff]' : 'text-[#d29922]'
+              }`}>
+                {selectedProject.last_deploy_status === 'MANUAL_ROLLED_BACK'
+                  ? 'Manually rolled back to your previous working version.'
+                  : selectedProject.last_deploy_status === 'FAILED_KEPT_PREVIOUS'
                   ? 'Latest deploy failed to build — your previous working version stayed live!'
                   : selectedProject.last_deploy_status === 'ROLLED_BACK'
                   ? 'Latest deploy crashed on startup — automatically rolled back to your previous working version!'
@@ -210,7 +222,7 @@ export default function OverviewTab({
               )}
             </div>
           </div>
-          {aiEnabled && (
+          {aiEnabled && selectedProject.last_deploy_status !== 'MANUAL_ROLLED_BACK' && (
             <button
               type="button"
               onClick={() => onDiagnoseWithAi?.('Why did this deploy fail and how do I fix it?')}
