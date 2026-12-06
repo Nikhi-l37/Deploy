@@ -66,6 +66,7 @@ export default function Dashboard({ session }) {
   const [aiStatus, setAiStatus] = useState({ enabled: false, model: null });
   const [aiOpen, setAiOpen] = useState(false);
   const [pendingAiPrompt, setPendingAiPrompt] = useState(null);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -461,6 +462,8 @@ export default function Dashboard({ session }) {
         handleLogout={handleLogout}
         avatarUrl={avatarUrl}
         getProjectDisplayName={getProjectDisplayName}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
       {/* 2. MAIN CONTENT AREA */}
@@ -476,6 +479,7 @@ export default function Dashboard({ session }) {
           setShowModal={setShowModal}
           onOpenAi={() => openAiAssistant(null)}
           aiEnabled={aiStatus.enabled}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
         />
 
         {/* TAB VIEWS */}

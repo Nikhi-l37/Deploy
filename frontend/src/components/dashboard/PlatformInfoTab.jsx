@@ -2,7 +2,7 @@ import React from 'react';
 import { 
   Cpu, HardDrive, Clock, Layers, Code2, Globe, 
   Server, Zap, Shield, AlertTriangle, CheckCircle2, XCircle,
-  GitBranch, Container, RefreshCw, Moon
+  GitBranch, Container, RefreshCw, Moon, ShieldAlert, History, Sparkles
 } from 'lucide-react';
 
 export default function PlatformInfoTab() {
@@ -30,9 +30,12 @@ export default function PlatformInfoTab() {
   const features = [
     { icon: <GitBranch className="w-5 h-5" />, title: 'Git-Based Deploy', desc: 'Push to GitHub → auto-build → live in minutes' },
     { icon: <Container className="w-5 h-5" />, title: 'Docker Containers', desc: 'Each project runs in an isolated Docker container' },
-    { icon: <Moon className="w-5 h-5" />, title: 'Auto-Sleep & Wake', desc: 'Idle containers sleep after 5 minutes, wake on first request' },
+    { icon: <Moon className="w-5 h-5" />, title: 'Auto-Sleep & Wake', desc: 'Idle backends sleep after 5m and wake on request; frontends stay Always On' },
     { icon: <RefreshCw className="w-5 h-5" />, title: 'Auto-Redeploy', desc: 'GitHub webhooks trigger automatic redeployment on push' },
-    { icon: <Zap className="w-5 h-5" />, title: 'Zero Config', desc: 'Auto-detects language, generates Dockerfile, links frontend to backend' },
+    { icon: <ShieldAlert className="w-5 h-5" />, title: 'Repo Secrets Scanner', desc: 'Alerts on committed .env files and exposed API keys before deploy' },
+    { icon: <History className="w-5 h-5" />, title: 'Auto & Manual Rollback', desc: 'Keeps previous working images online if a new deploy fails or crashes' },
+    { icon: <Zap className="w-5 h-5" />, title: 'Built-in API Tester', desc: 'Auto-discovers backend routes to test endpoints right in the dashboard' },
+    { icon: <Sparkles className="w-5 h-5" />, title: 'AI Project Assistant', desc: 'Gemini-powered diagnostics over redacted build & runtime logs' },
     { icon: <Shield className="w-5 h-5" />, title: 'Encrypted Env Vars', desc: 'Secrets are encrypted at rest with Fernet encryption' },
   ];
 
@@ -57,9 +60,9 @@ export default function PlatformInfoTab() {
         </h3>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[
-            { label: 'RAM per Container', value: '512 MB', icon: <HardDrive className="w-4 h-4" /> },
-            { label: 'Max Projects', value: '5 Apps', icon: <Layers className="w-4 h-4" /> },
-            { label: 'Auto-Sleep', value: '5 minutes', icon: <Clock className="w-4 h-4" /> },
+            { label: 'RAM per Container', value: '512 / 128 MB', icon: <HardDrive className="w-4 h-4" /> },
+            { label: 'Max Projects', value: '2 Active', icon: <Layers className="w-4 h-4" /> },
+            { label: 'Auto-Sleep', value: '5m (Backend)', icon: <Clock className="w-4 h-4" /> },
             { label: 'Build Timeout', value: '20 minutes', icon: <Zap className="w-4 h-4" /> },
           ].map((item, i) => (
             <div key={i} className="bg-[#0d1117] rounded-lg p-4 border border-[#21262d]">

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Terminal, Copy, Check, Sparkles } from 'lucide-react';
+import { getProjectTypeBadge } from '../../utils/helpers';
 
 export default function LogsTab({
   selectedProject,
@@ -55,6 +56,9 @@ export default function LogsTab({
             <span className="text-xs font-mono font-semibold text-[#f0f6fc] flex items-center gap-2">
               <span className={`w-2 h-2 rounded-full ${isBuilding ? 'bg-[#58a6ff] animate-ping' : isRunning ? 'bg-[#3fb950]' : 'bg-[#8b949e]'}`} />
               {getProjectDisplayName(selectedProject)}
+              <span className={`text-[10px] font-mono uppercase font-bold px-1.5 py-0.2 rounded border ${getProjectTypeBadge(selectedProject.project_type)}`}>
+                {selectedProject.project_type || 'backend'}
+              </span>
               <span className="text-[#8b949e] font-normal font-sans">
                 ({displayedLogs.length} lines)
               </span>

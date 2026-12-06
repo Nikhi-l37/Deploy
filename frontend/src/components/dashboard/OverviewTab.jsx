@@ -3,6 +3,7 @@ import {
   Globe, GitBranch, RotateCcw, RefreshCw, Copy, Check, Cpu, Clock, ShieldAlert, History, AlertTriangle, Sparkles
 } from 'lucide-react';
 import GithubIcon from '../common/GithubIcon';
+import { getProjectTypeBadge } from '../../utils/helpers';
 
 export default function OverviewTab({
   selectedProject,
@@ -51,27 +52,28 @@ export default function OverviewTab({
               <h2 className="text-2xl sm:text-3xl font-bold text-[#f0f6fc] tracking-tight">
                 {getProjectDisplayName(selectedProject)}
               </h2>
-              <span className="text-[11px] font-mono uppercase font-semibold px-2.5 py-0.5 rounded bg-[#21262d] text-[#e6edf3] border border-[#30363d]">
+              <span className={`text-[11px] font-mono uppercase font-semibold px-2.5 py-0.5 rounded border ${getProjectTypeBadge(selectedProject.project_type)}`}>
                 {selectedProject.project_type || 'backend'}
               </span>
             </div>
 
             {/* Direct URL & Copy Button */}
-            <div className="flex items-center gap-2 text-sm font-mono pt-0.5">
+            <div className="flex items-center gap-2 text-sm font-mono pt-0.5 min-w-0">
               {selectedProject.port ? (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 min-w-0 max-w-full">
                   <Globe className="w-4 h-4 text-[#58a6ff] shrink-0" />
                   <a
                     href={getAppUrl(selectedProject)}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-[#58a6ff] hover:text-[#79c0ff] hover:underline font-semibold"
+                    className="text-[#58a6ff] hover:text-[#79c0ff] hover:underline font-semibold truncate"
+                    title={getAppUrl(selectedProject)}
                   >
                     {getAppUrl(selectedProject)}
                   </a>
                   <button
                     onClick={handleCopyUrl}
-                    className="p-1 px-1.5 text-[#8b949e] hover:text-[#f0f6fc] rounded hover:bg-[#21262d] transition-colors cursor-pointer inline-flex items-center gap-1 bg-[#0d1117] border border-[#30363d]"
+                    className="p-1 px-1.5 text-[#8b949e] hover:text-[#f0f6fc] rounded hover:bg-[#21262d] transition-colors cursor-pointer inline-flex items-center gap-1 bg-[#0d1117] border border-[#30363d] shrink-0"
                     title="Copy URL"
                   >
                     {copiedUrl ? (
@@ -108,7 +110,7 @@ export default function OverviewTab({
             <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono text-[#8b949e]">
               <span className="inline-flex items-center gap-1.5 text-[#c9d1d9] font-medium bg-[#0d1117] px-2.5 py-1 rounded-md border border-[#30363d]">
                 <GitBranch className="w-3.5 h-3.5 text-[#2ea043]" />
-                main
+                {selectedProject.branch || 'main'}
               </span>
               <a
                 href={selectedProject.github_url}
@@ -126,7 +128,7 @@ export default function OverviewTab({
               </span>
               <span className="inline-flex items-center gap-1.5 text-[#8b949e] bg-[#0d1117] px-2.5 py-1 rounded-md border border-[#30363d]">
                 <Clock className="w-3.5 h-3.5 text-[#bc8cff]" />
-                Auto-Sleep 5m
+                {selectedProject?.project_type === 'frontend' ? 'Always On' : 'Auto-Sleep 5m'}
               </span>
             </div>
           </div>

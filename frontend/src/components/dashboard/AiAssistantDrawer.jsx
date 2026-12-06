@@ -221,7 +221,7 @@ export default function AiAssistantDrawer({
             <option value="">General Platform Help</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
-                {getProjectDisplayName(p)} ({p.status})
+                {getProjectDisplayName(p)} · {(p.project_type || 'backend').toUpperCase()} ({p.status})
               </option>
             ))}
           </select>

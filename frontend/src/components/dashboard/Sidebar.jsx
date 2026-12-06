@@ -1,7 +1,8 @@
 import React from 'react';
-import { Layers, LayoutDashboard, Terminal, Database, Settings, LogOut, Info, Zap } from 'lucide-react';
+import { Layers, LayoutDashboard, Terminal, Database, Settings, LogOut, Info, Zap, X } from 'lucide-react';
 import DeployatLogo from '../common/DeployatLogo';
 import GithubIcon from '../common/GithubIcon';
+import { getProjectTypeBadge } from '../../utils/helpers';
 
 export default function Sidebar({
   activeTab,
@@ -12,11 +13,29 @@ export default function Sidebar({
   user,
   handleLogout,
   avatarUrl,
-  getProjectDisplayName
+  getProjectDisplayName,
+  mobileOpen = false,
+  onCloseMobile
 }) {
+  const navigateTab = (tab) => {
+    setActiveTab(tab);
+    onCloseMobile?.();
+  };
+
   return (
-    <aside className="w-64 bg-[#0d1117] border-r border-[#30363d] flex flex-col justify-between shrink-0 h-screen sticky top-0 select-none z-30">
-      <div className="flex flex-col">
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-[#010409]/70 backdrop-blur-[1px] md:hidden"
+          onClick={() => onCloseMobile?.()}
+        />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#0d1117] border-r border-[#30363d] flex flex-col justify-between shrink-0 h-screen select-none transform transition-transform duration-200 md:sticky md:top-0 md:translate-x-0 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+      <div className="flex flex-col overflow-y-auto">
         {/* Platform Branding */}
         <div className="p-4 border-b border-[#30363d] flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -28,12 +47,22 @@ export default function Sidebar({
               </span>
             </div>
           </div>
+          {onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              className="md:hidden p-1.5 text-[#8b949e] hover:text-[#f0f6fc] rounded hover:bg-[#21262d]"
+              aria-label="Close sidebar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {/* 1. ALL PROJECTS BUTTON */}
         <div className="p-3 pb-2 border-b border-[#30363d]">
           <button
-            onClick={() => setActiveTab('projects')}
+            onClick={() => navigateTab('projects')}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer ${
               activeTab === 'projects'
                 ? 'bg-[#21262d] text-[#f0f6fc] border border-[#30363d] shadow-sm font-semibold'
@@ -47,14 +76,38 @@ export default function Sidebar({
 
         {/* 2. PROJECT MANAGEMENT NAVIGATION */}
         <nav className="p-3 space-y-1">
-          <div className="px-2 py-1 text-xs font-bold uppercase tracking-wider text-[#8b949e] truncate">
-            {selectedProject ? getProjectDisplayName(selectedProject) : 'Project'}
+          <div className="px-2 py-1 flex items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#8b949e] truncate">
+              {selectedProject ? getProjectDisplayName(selectedProject) : 'Project'}
+            </span>
+            {selectedProject && (
+              <span className={`text-[9px] font-mono uppercase font-bold px-1.5 py-0.2 rounded border shrink-0 ${getProjectTypeBadge(selectedProject.project_type)}`}>
+                {selectedProject.project_type || 'backend'}
+              </span>
+            )}
           </div>
+
+          {projects.length > 1 && (
+            <div className="px-1 pb-2">
+              <select
+                value={selectedProject?.id || ''}
+                onChange={(e) => handleSelectProject(e.target.value)}
+                aria-label="Switch active project"
+                className="w-full bg-[#161b22] border border-[#30363d] text-[#c9d1d9] text-[11px] font-mono rounded-md px-2 py-1.5 focus:outline-none focus:border-[#58a6ff] cursor-pointer"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {getProjectDisplayName(p)} ({(p.project_type || 'backend').toUpperCase()})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <button
             onClick={() => {
               if (!selectedProject && projects.length > 0) handleSelectProject(projects[0].id);
-              setActiveTab('overview');
+              navigateTab('overview');
             }}
             disabled={projects.length === 0}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -70,7 +123,7 @@ export default function Sidebar({
           <button
             onClick={() => {
               if (!selectedProject && projects.length > 0) handleSelectProject(projects[0].id);
-              setActiveTab('logs');
+              navigateTab('logs');
             }}
             disabled={projects.length === 0}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -87,7 +140,7 @@ export default function Sidebar({
             <button
               onClick={() => {
                 if (!selectedProject && projects.length > 0) handleSelectProject(projects[0].id);
-                setActiveTab('api-tester');
+                navigateTab('api-tester');
               }}
               disabled={projects.length === 0}
               className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -104,7 +157,7 @@ export default function Sidebar({
           <button
             onClick={() => {
               if (!selectedProject && projects.length > 0) handleSelectProject(projects[0].id);
-              setActiveTab('env');
+              navigateTab('env');
             }}
             disabled={projects.length === 0}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -120,7 +173,7 @@ export default function Sidebar({
           <button
             onClick={() => {
               if (!selectedProject && projects.length > 0) handleSelectProject(projects[0].id);
-              setActiveTab('settings');
+              navigateTab('settings');
             }}
             disabled={projects.length === 0}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -134,7 +187,7 @@ export default function Sidebar({
           </button>
 
           <button
-            onClick={() => setActiveTab('platform-info')}
+            onClick={() => navigateTab('platform-info')}
             className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-all cursor-pointer ${
               activeTab === 'platform-info'
                 ? 'bg-[#21262d] text-[#f0f6fc] border border-[#30363d] shadow-sm font-semibold'
@@ -178,5 +231,6 @@ export default function Sidebar({
         </div>
       </div>
     </aside>
+    </>
   );
 }
