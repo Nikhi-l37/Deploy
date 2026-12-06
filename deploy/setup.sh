@@ -199,8 +199,17 @@ server {
     root /var/www/html;
     index index.html;
 
+    location = /index.html {
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Pragma "no-cache";
+        add_header Expires "0";
+    }
+
     location / {
         try_files \$uri \$uri/ /index.html;
+        add_header Cache-Control "no-cache, no-store, must-revalidate";
+        add_header Pragma "no-cache";
+        add_header Expires "0";
     }
 
     # ---- API Routes → FastAPI backend ----
@@ -269,9 +278,15 @@ server {
         proxy_read_timeout 86400;
     }
 
-    # Assets fallback
+    # Serve local Vite hashed assets with long cache; fallback to backend for /service/ apps
     location /assets/ {
-        proxy_pass http://127.0.0.1:8000/assets/;
+        try_files \$uri @backend_assets;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location @backend_assets {
+        proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host \$host;
     }
 
