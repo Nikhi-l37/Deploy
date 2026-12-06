@@ -115,8 +115,8 @@ _CODE_REFERENCE = re.compile(
 _LITERALS = {"true", "false", "null", "none", "undefined", "''", '""'}
 
 _PLACEHOLDER_PATTERNS = re.compile(
-    r"^(your[_-]|my[_-]|example|placeholder|changeme|change[_-]?me|replace[_-]?me|insert[_-]|"
-    r"dummy|fake|sample|test[_-]?key|xxx+|yyy+|zzz+|\*+|<[^>]+>|\$\{[^}]+\}|123456.*)$",
+    r"^(your[_-]|my[_-]|example([_-]|$)|placeholder|changeme|change[_-]?(me|this)|replace[_-]|insert[_-]|"
+    r"enter[_-]|put[_-]|dummy([_-]|$)|fake([_-]|$)|sample([_-]|$)|test[_-]?key$|xxx+$|yyy+$|zzz+$|\*+$|<[^>]+>$|\$\{[^}]+\}$|123456)",
     re.IGNORECASE,
 )
 
@@ -377,6 +377,20 @@ def scan_repo(repo_path: str, project_type: str | None = None) -> dict[str, Any]
                     )
                 continue
 
+            # 3b. For .env.example / template files, still catch real secret values & DB passwords (while ignoring placeholders)
+            if is_example_env:
+                for line_no, k_name, val in _parse_env_keys(content):
+                    if _SECRET_KEY_NAME.search(k_name) and not _is_placeholder(val) and "://" not in val:
+                        add_finding(
+                            rel_path=rel_path,
+                            line=line_no,
+                            finding_type="secret_assignment",
+                            severity="warning",
+                            key_name=k_name,
+                            preview=mask_value(val),
+                            message=f"Real-looking secret value for '{k_name}' inside template '{rel_path}'.",
+                        )
+
             # 4. Scan line-by-line for hardcoded tokens, DB credentials, and secret assignments
             for line_no, line_text in enumerate(content.splitlines(), start=1):
                 if len(findings) >= _MAX_FINDINGS:
@@ -403,8 +417,8 @@ def scan_repo(repo_path: str, project_type: str | None = None) -> dict[str, Any]
                             message=f"{label} detected in '{rel_path}' (line {line_no}).",
                         )
 
-                # Skip connection-string & assignment heuristics in markdown/example templates
-                if is_example_env or is_doc_file:
+                # Skip connection-string & code assignment heuristics in docs; check connection strings in .env.example
+                if is_doc_file:
                     continue
 
                 # Connection strings with password
@@ -419,6 +433,9 @@ def scan_repo(repo_path: str, project_type: str | None = None) -> dict[str, Any]
                             preview=f"{scheme}{user}:****@...",
                             message=f"Database/service URI with embedded password in '{rel_path}' (line {line_no}).",
                         )
+
+                if is_example_env:
+                    continue
 
                 # Secret key = "literal" in code/config
                 for m in _CODE_ASSIGN.finditer(line_text):

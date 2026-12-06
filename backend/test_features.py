@@ -42,9 +42,19 @@ class TestSecretScanner(unittest.TestCase):
             with open(os.path.join(tmp, ".env"), "w") as f:
                 f.write("JWT_SECRET=super_secret_jwt_value_99999\nPORT=8080\n")
 
-            # Safe .env.example with placeholder
+            # Safe .env.example with placeholders (should be ignored)
             with open(os.path.join(tmp, ".env.example"), "w") as f:
-                f.write("JWT_SECRET=your_jwt_secret_here\n")
+                f.write(
+                    "DATABASE_PASSWORD=your_database_password\n"
+                    "JWT_SECRET=change_this_to_a_secure_random_string\n"
+                    "DATABASE_SSL=true\n"
+                )
+
+            # .env.example with an accidentally leaked real secret (should be caught!)
+            sub = os.path.join(tmp, "server")
+            os.makedirs(sub)
+            with open(os.path.join(sub, ".env.example"), "w") as f:
+                f.write("JWT_SECRET=real_leaked_secret_value_998877\n")
 
             # Ignored node_modules secret
             nm = os.path.join(tmp, "node_modules", "pkg")
@@ -63,6 +73,7 @@ class TestSecretScanner(unittest.TestCase):
             self.assertIn(".env", result["env_files"])
             files = {item["file"] for item in result["findings"]}
             self.assertIn(".env", files)
+            self.assertIn("server/.env.example", files)
             self.assertIn("src/config.js", files)
             self.assertNotIn(".env.example", files)
             self.assertNotIn("node_modules/pkg/.env", files)
@@ -70,6 +81,7 @@ class TestSecretScanner(unittest.TestCase):
             # Ensure raw secret value is never returned in findings
             serialized = str(result)
             self.assertNotIn("super_secret_jwt_value_99999", serialized)
+            self.assertNotIn("real_leaked_secret_value_998877", serialized)
             self.assertNotIn("AIzaSyD-1234567890abcdefghijklmnopqrstuv", serialized)
 
     def test_mask_value(self):

@@ -110,14 +110,14 @@ async def _call_gemini(system_prompt: str, contents: list) -> str:
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail="The AI took too long to respond. Please try again.")
     except httpx.HTTPError as e:
-        print(f"[AI] Network error calling Gemini: {e}")
+        print(f"[AI] Network error calling Gemini: {e}", flush=True)
         raise HTTPException(status_code=502, detail="Could not reach the AI service. Please try again.")
 
     if res.status_code == 429:
         raise HTTPException(status_code=429, detail="The AI is busy right now (free-tier quota). Please try again in a minute.")
     if res.status_code in (400, 401, 403, 404):
         # Usually a bad key or a model name not available for this key — log details for the admin only
-        print(f"[AI] Gemini rejected request ({res.status_code}): {res.text[:500]}")
+        print(f"[AI] Gemini rejected request ({res.status_code}): {res.text[:500]}", flush=True)
         raise HTTPException(status_code=503, detail="The AI assistant is misconfigured. Please contact the platform admin.")
     if res.status_code >= 500:
         raise HTTPException(status_code=502, detail="The AI service had a temporary error. Please try again.")
@@ -126,7 +126,7 @@ async def _call_gemini(system_prompt: str, contents: list) -> str:
     candidates = data.get("candidates") or []
     if not candidates:
         reason = (data.get("promptFeedback") or {}).get("blockReason", "unknown")
-        print(f"[AI] No candidates returned (blockReason={reason})")
+        print(f"[AI] No candidates returned (blockReason={reason})", flush=True)
         return "I couldn't answer that one. Could you rephrase your question?"
 
     candidate = candidates[0]
@@ -134,7 +134,7 @@ async def _call_gemini(system_prompt: str, contents: list) -> str:
     text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
     finish = candidate.get("finishReason")
     if not text:
-        print(f"[AI] Empty reply (finishReason={finish})")
+        print(f"[AI] Empty reply (finishReason={finish})", flush=True)
         return "I couldn't generate an answer for that. Could you rephrase or add more detail?"
     if finish == "MAX_TOKENS":
         text += "\n\n_(Answer was cut short — ask me to continue.)_"
@@ -176,7 +176,7 @@ async def ai_chat(payload: ChatRequest, request: Request):
     reply = await _call_gemini(system_prompt, contents)
     print(f"[AI] user={user_id[:8]} project={(payload.project_id or '-')[:8]} "
           f"msg={len(message)}ch redacted={redaction_count} context={len(project_context or '')}ch "
-          f"turns={len(contents)} {time.time() - started:.1f}s")
+          f"turns={len(contents)} {time.time() - started:.1f}s", flush=True)
 
     return {
         "status": "success",

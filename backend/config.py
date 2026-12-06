@@ -53,8 +53,8 @@ DOMAIN_NAME = os.getenv("DOMAIN_NAME", "deploy.local")
 
 # ---------- AI Assistant (Google Gemini) ----------
 # Optional — if GEMINI_API_KEY is missing, the assistant reports itself as disabled.
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 AI_RATE_PER_MINUTE = int(os.getenv("AI_RATE_PER_MINUTE", 8))   # per user
 AI_DAILY_LIMIT = int(os.getenv("AI_DAILY_LIMIT", 100))         # per user, protects free-tier quota
 
