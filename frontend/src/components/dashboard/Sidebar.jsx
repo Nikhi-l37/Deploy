@@ -76,11 +76,6 @@ export default function Sidebar({
             <div className="space-y-1.5 pb-2.5 mb-2 border-b border-[#30363d]/70">
               {projects.map((p) => {
                 const isSelected = selectedProject?.id === p.id;
-                const dotColor =
-                  p.status === 'RUNNING' ? 'bg-[#3fb950]' :
-                  p.status === 'FAILED' ? 'bg-[#f85149]' :
-                  p.status === 'BUILDING' ? 'bg-[#58a6ff] animate-pulse' :
-                  p.status === 'SLEEPING' ? 'bg-[#bc8cff]' : 'bg-[#d29922]';
                 return (
                   <button
                     key={p.id}
@@ -98,10 +93,7 @@ export default function Sidebar({
                         : 'bg-[#161b22]/50 border-[#30363d]/70 text-[#8b949e] hover:text-[#f0f6fc] hover:border-[#8b949e]/60'
                     }`}
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-                      <span className="font-semibold truncate">{getProjectDisplayName(p)}</span>
-                    </div>
+                    <span className="font-semibold truncate min-w-0 text-left">{getProjectDisplayName(p)}</span>
                     <span className={`text-[9px] font-mono uppercase font-bold px-1.5 py-0.2 rounded border shrink-0 ${getProjectTypeBadge(p.project_type)}`}>
                       {p.project_type || 'backend'}
                     </span>
